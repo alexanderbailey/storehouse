@@ -54,4 +54,4 @@ Tests: `cargo test`, `npm test`, and `npm run e2e`, which drives the whole app i
 
 Or all of them in Docker, without installing anything: `docker build --target test --shm-size 512m .`
 
-The Dockerfile needs BuildKit (Docker's `buildx`), which keeps compiled libraries in a cache so rebuilds take a minute or two. `docker builder prune` empties that cache; `docker builder prune --filter type!=exec.cachemount` clears everything else.
+The Dockerfile needs BuildKit (Docker's `buildx`), which keeps compiled libraries in a cache, so the tests take about a minute after a change and an image build a few minutes. `docker builder prune` empties that cache; `docker builder prune --filter type!=exec.cachemount` clears everything else.

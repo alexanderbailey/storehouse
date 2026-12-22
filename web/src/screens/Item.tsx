@@ -187,6 +187,7 @@ function Move({ item, items }: { item: Entry; items: Entry[] }) {
       else
         todo.push({
           kind: 'batch_add',
+          reason: 'moved',
           batch: {
             id: uuid(), product_id: item.product_id, location: dest, qty: n, expiry: item.expiry, expiry_type: item.expiry_type,
             date_state: item.date_state, date_photo_id: item.date_photo_id, sticker: item.sticker,

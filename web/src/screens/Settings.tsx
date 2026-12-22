@@ -177,16 +177,17 @@ export function Settings() {
             </div>
           ))}
         </div>
-        {owner && (
-          <div style={{ padding: '12px 16px' }}>
-            <button type="button" className="b b2" disabled={offline} onClick={() => go('/settings/invite')}>
+        <div style={{ padding: '12px 16px' }}>
+          {owner && (
+            <button type="button" className="b b2" style={{ marginBottom: 8 }} disabled={offline} onClick={() => go('/settings/invite')}>
               Invite someone
             </button>
-            <button type="button" className="b b3" style={{ marginTop: 8 }} disabled={offline} onClick={() => go('/settings/apps')}>
-              Connected apps
-            </button>
-          </div>
-        )}
+          )}
+          {/* Anyone can connect an app with their own sign-in; the owner sees them all. */}
+          <button type="button" className="b b3" disabled={offline} onClick={() => go('/settings/apps')}>
+            Connected apps
+          </button>
+        </div>
         <h2 className="h">Account</h2>
         <div className="list">
           <div className="set" style={{ display: 'block' }}>

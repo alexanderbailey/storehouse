@@ -12,7 +12,8 @@ export function History() {
   const [q, setQ] = useState('');
   if (!items) return <div className="screen" />;
   const groups: { title: string; rows: typeof items }[] = [];
-  for (const b of items.filter((b) => b.product.name.toLowerCase().includes(q.trim().toLowerCase())).sort((a, b) => b.last_at - a.last_at)) {
+  // Something moved in full onto an identical entry elsewhere wasn't used up, so it isn't history.
+  for (const b of items.filter((b) => b.last_reason !== 'moved' && b.product.name.toLowerCase().includes(q.trim().toLowerCase())).sort((a, b) => b.last_at - a.last_at)) {
     const title = monthYear(b.last_at);
     if (groups.at(-1)?.title !== title) groups.push({ title, rows: [] });
     groups.at(-1)!.rows.push(b);

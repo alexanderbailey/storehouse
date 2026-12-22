@@ -36,7 +36,17 @@ Label and date photos are sent to the AI service you choose. Barcodes are looked
 
 ## Connecting another app
 
-The owner can make a key in Settings, Connected apps. The other app connects to `https://your-address/mcp` with that key as a bearer token, and gets one read-only tool, `list_stock`.
+Add a connector in the other app (Claude, ChatGPT or anything else that speaks MCP) with the address `https://your-address/mcp`. It sends you to Storehouse to sign in and allow it (OAuth), and you can disconnect it in Settings, Connected apps. It can look but not change anything:
+
+| Tool | What it gives |
+| --- | --- |
+| `list_stock` | What's in, soonest expiry first, by name, barcode, category, place or days left |
+| `item_photo` | The photo of an entry, or of its date, as a picture the app can see |
+| `history` | What was added, used or thrown away lately, with totals for each item |
+| `places` | Where things are kept and how much is in each |
+| `stickers` | The sticker colours and the dates they stand for now |
+
+Photos are sent as 640px copies, made once when each photo is saved.
 
 ## Working on it
 
@@ -51,3 +61,7 @@ npm run dev                # or this alongside it, to see web changes as you mak
 ```
 
 Tests: `cargo test`, `npm test`, and `npm run e2e`, which drives the whole app in a browser with a pretend camera and AI service.
+
+Or all of them in Docker, without installing anything: `docker build --target test --shm-size 512m --output type=cacheonly .`
+
+The Dockerfile needs BuildKit (Docker's `buildx`), which keeps compiled libraries in a cache, so the tests take about a minute after a change and an image build a few minutes. `docker builder prune` empties that cache; `docker builder prune --filter type!=exec.cachemount` clears everything else.

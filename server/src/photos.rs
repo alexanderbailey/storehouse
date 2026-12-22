@@ -23,6 +23,22 @@ fn path(app: &App, id: &str) -> PathBuf {
     app.cfg.data_dir.join("photos").join(id)
 }
 
+/// A smaller copy of each photo, made once when it's saved, for other apps to look at.
+fn thumb_path(app: &App, id: &str) -> PathBuf {
+    app.cfg.data_dir.join("photos").join("thumbs").join(format!("{id}.jpg"))
+}
+
+/// Big enough to read a label, small enough to send to another app many times over.
+pub const THUMB_EDGE: u32 = 640;
+
+/// Written under another name first, so a crash never leaves half a file.
+async fn write_whole(to: PathBuf, bytes: &[u8]) -> Result<()> {
+    let tmp = to.with_file_name(format!("{}.{}", to.file_name().unwrap_or_default().to_string_lossy(), uuid::Uuid::new_v4()));
+    tokio::fs::write(&tmp, bytes).await?;
+    tokio::fs::rename(&tmp, to).await?;
+    Ok(())
+}
+
 fn sniff(b: &[u8]) -> Option<&'static str> {
     match b {
         [0xff, 0xd8, 0xff, ..] => Some("image/jpeg"),
@@ -42,10 +58,7 @@ pub async fn store(app: &App, id: &str, bytes: &[u8]) -> Result<()> {
     if known > 0 {
         return Ok(());
     }
-    // Written under another name first, so a crash never leaves half a photo.
-    let tmp = path(app, &format!("{id}.{}", uuid::Uuid::new_v4()));
-    tokio::fs::write(&tmp, bytes).await?;
-    tokio::fs::rename(&tmp, path(app, id)).await?;
+    write_whole(path(app, id), bytes).await?;
     sqlx::query("INSERT OR IGNORE INTO photos (id, content_type, created_at) VALUES (?, ?, ?)")
         .bind(id)
         .bind(kind)
@@ -53,7 +66,80 @@ pub async fn store(app: &App, id: &str, bytes: &[u8]) -> Result<()> {
         .execute(&app.db)
         .await?;
     app.work.notify_one();
+    make_thumb(app, id, bytes.to_vec()).await;
     Ok(())
+}
+
+/// A photo that can't be shrunk is still kept: it just has no small copy.
+async fn make_thumb(app: &App, id: &str, bytes: Vec<u8>) -> bool {
+    let made = match tokio::task::spawn_blocking(move || shrink(&bytes)).await {
+        Ok(Ok(jpeg)) => write_whole(thumb_path(app, id), &jpeg).await.map_err(|e| anyhow::anyhow!("{e:?}")),
+        Ok(Err(e)) => Err(e),
+        Err(e) => Err(e.into()),
+    };
+    if let Err(e) = &made {
+        tracing::warn!("no small copy of photo {id}: {e:#}");
+    }
+    made.is_ok()
+}
+
+fn shrink(bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
+    use image::{ImageReader, Limits, Rgb, RgbImage, codecs::jpeg::JpegEncoder, imageops::FilterType};
+    let mut reader = ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
+    // A small file can still claim to be enormous.
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(12_000);
+    limits.max_image_height = Some(12_000);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    reader.limits(limits);
+    let mut img = reader.decode()?;
+    if img.width().max(img.height()) > THUMB_EDGE {
+        img = img.resize(THUMB_EDGE, THUMB_EDGE, FilterType::Triangle);
+    }
+    // JPEG has no see-through parts, so they go white rather than black.
+    let rgba = img.to_rgba8();
+    let mut rgb = RgbImage::new(rgba.width(), rgba.height());
+    for (out, p) in rgb.pixels_mut().zip(rgba.pixels()) {
+        let a = u32::from(p[3]);
+        *out = Rgb([0, 1, 2].map(|i| ((u32::from(p[i]) * a + 255 * (255 - a)) / 255) as u8));
+    }
+    let mut jpeg = Vec::new();
+    JpegEncoder::new_with_quality(&mut jpeg, 80).encode_image(&rgb)?;
+    Ok(jpeg)
+}
+
+/// The small copy, if there is one.
+pub async fn load_thumb(app: &App, id: &str) -> Result<Option<Vec<u8>>> {
+    match tokio::fs::read(thumb_path(app, id)).await {
+        Ok(b) => Ok(Some(b)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Makes any small copies that are missing: photos saved before there were any, or while the server was stopping.
+pub async fn backfill(app: App) {
+    let ids: Vec<String> = match sqlx::query_scalar("SELECT id FROM photos ORDER BY created_at").fetch_all(&app.db).await {
+        Ok(ids) => ids,
+        Err(e) => return tracing::error!("couldn't list photos: {e}"),
+    };
+    let (mut made, mut failed) = (0, 0);
+    for id in ids {
+        if tokio::fs::try_exists(thumb_path(&app, &id)).await.unwrap_or(false) {
+            continue;
+        }
+        let ok = match tokio::fs::read(path(&app, &id)).await {
+            Ok(bytes) => make_thumb(&app, &id, bytes).await,
+            Err(e) => {
+                tracing::warn!("couldn't read photo {id}: {e}");
+                false
+            }
+        };
+        if ok { made += 1 } else { failed += 1 }
+    }
+    if made + failed > 0 {
+        tracing::info!("made {made} small photo copies, {failed} couldn't be made");
+    }
 }
 
 pub async fn load(app: &App, id: &str) -> Result<(String, Vec<u8>)> {

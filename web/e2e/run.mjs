@@ -1,5 +1,6 @@
 // Drives the built app in a phone-sized browser. Run `npm run e2e`.
 import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -44,7 +45,12 @@ async function phone(name, options = {}) {
     await page.getByLabel('Your code').fill(codes.at(-1)[1]);
     await tap('Sign in');
   };
-  return { context, page, tap, see, shot, signIn };
+  // Gives the file picker behind a photo button a real JPEG, as if the phone's camera took one.
+  const pickPhoto = async (button) =>
+    page.locator('label', { hasText: button }).locator('input[type=file]').setInputFiles({ name: 'photo.jpg', mimeType: 'image/jpeg', buffer: await page.screenshot({ type: 'jpeg', quality: 50 }) });
+  // A photo that has actually loaded, not the empty placeholder.
+  const seePhoto = (alt) => page.waitForFunction((alt) => [...document.querySelectorAll(`img[alt="${alt}"]`)].some((i) => i.complete && i.naturalWidth > 0), alt);
+  return { context, page, tap, see, shot, signIn, pickPhoto, seePhoto };
 }
 const step = (s) => console.log('·', s);
 
@@ -71,6 +77,11 @@ try {
   await a.see('Heinz Baked beans');
   await a.see('415 g · Tins');
   await a.shot('04-found');
+  // Open Food Facts had no picture for this one, so take our own.
+  await a.pickPhoto('Add a photo');
+  await a.seePhoto('Product photo');
+  assert.equal(await a.page.getByText('Add a photo').count(), 0);
+  await a.shot('04b-found-own-photo');
   await a.tap('Yes, that’s it');
   await a.page.locator('.shut:enabled').waitFor();
   await a.shot('05-date-camera');
@@ -81,6 +92,8 @@ try {
   await a.tap('Date is right');
   await a.tap('6', true);
   await a.page.getByLabel('Name the place').fill('Garage rack A');
+  // The colour is shown before choosing where it goes, not only after saving.
+  await a.page.getByRole('status').filter({ hasText: 'Red sticker' }).filter({ hasText: 'Jan–Jun 2027' }).waitFor();
   await a.shot('07-quantity');
   await a.tap('Save 6 to Garage rack A');
   await a.see('Grab 6 red stickers');
@@ -161,32 +174,66 @@ try {
   await a.see('No sticker needed.');
   await typed(a, 'Fresh gnocchi', '2026-12-24', { by: 'Use by', where: 'Fridge' });
   await a.tap('Save 1 to Fridge');
-  await a.see('Grab a pink sticker');
+  // Both are due before the colours start (1 Jan 2027), so neither gets one.
+  await a.see('No sticker needed.');
   await typed(a, 'Smoked bacon', '2026-12-19', { by: 'Use by' });
   await a.tap('Save 1 to Fridge');
-  await a.see('Grab a pink sticker');
+  await a.see('No sticker needed.');
   await a.tap('Done');
 
-  step('warn when a colour comes round again, and swap it');
-  await typed(a, 'Tinned butter', '2030-02-28');
-  await a.see('Pink is still on 2 older items');
-  await a.shot('12-reuse');
-  await a.tap('Choose another colour');
-  await a.page.getByRole('button', { name: 'White', exact: true }).click();
+  step('back always leads out of adding, never round in a loop');
+  await a.page.goto(`${URL}/add/scan`);
+  await a.tap('Type it in');
+  await a.page.getByLabel('Name').fill('Oat milk');
+  await a.tap('Looks right');
+  await a.tap('Set by hand');
+  await a.page.getByLabel('Or pick from the calendar').fill('2027-04-01');
+  await a.tap('Date is right');
+  await a.see('How many?');
+  const path = () => new globalThis.URL(a.page.url()).pathname;
+  const seen = [];
+  for (let i = 0; i < 8 && path().startsWith('/add'); i++) {
+    const here = path();
+    assert.ok(!seen.includes(here), `back came round to ${here} again: ${seen.join(' > ')}`);
+    seen.push(here);
+    await a.page.locator('.top .ib').first().click();
+    await a.page.waitForFunction((was) => location.pathname !== was, here);
+  }
+  assert.equal(path(), '/', `back ended up at ${path()} after ${seen.join(' > ')}`);
+  await a.see('Fresh gnocchi');
+  assert.equal(await a.page.getByText('Oat milk').count(), 0, 'nothing was saved');
+
+  step('a colour can come round again, and changing a colour leaves the shelf alone');
+  // Like a household that only owns some colours: the last one is Red again.
+  await a.page.goto(`${URL}/settings/stickers/pink`);
+  await a.page.getByRole('button', { name: 'Red', exact: true }).click();
   await a.shot('13-edit-colour');
   await a.tap('Save sticker');
+  await a.page.getByText('Match these to the stickers you own').waitFor();
+  // Red is already on the beans for Jan–Jun 2027. This is Red for Jan–Jun 2030, and that's fine.
+  await typed(a, 'Tinned butter', '2030-02-28');
+  await a.page.getByRole('status').filter({ hasText: 'Red sticker' }).filter({ hasText: 'Jan–Jun 2030' }).waitFor();
   await a.tap('Save 1 to Fridge');
-  await a.see('Grab a white sticker');
-  await a.shot('14-white');
+  await a.see('Grab a red sticker');
+  assert.equal(await a.page.getByText(/still on/).count(), 0, 'no warning about older items');
+  await a.shot('12-red-again');
   await a.tap('Done');
   await a.see('Fresh gnocchi');
-  assert.equal(await a.page.locator('.stk', { hasText: 'Pink' }).count(), 2, 'existing items keep their colour');
+  const reds = await a.page.locator('.stk', { hasText: 'Red' }).count();
+  assert.ok(reds >= 2, 'both Reds are on the shelf');
+  await a.page.goto(`${URL}/settings/stickers/red`);
+  await a.page.getByRole('button', { name: 'White', exact: true }).click();
+  await a.tap('Save sticker');
+  await a.page.getByText('Match these to the stickers you own').waitFor();
+  await a.page.goto(URL);
+  await a.see('Fresh gnocchi');
+  assert.equal(await a.page.locator('.stk', { hasText: 'Red' }).count(), reds, 'existing items keep their colour');
   await a.shot('15-stock');
   await a.page.getByRole('button', { name: 'Colour' }).click();
   await a.shot('16-filter');
-  await a.page.getByRole('dialog').getByRole('button', { name: /White/ }).click();
-  await a.see('1 of 6');
-  await a.tap('White', true);
+  await a.page.getByRole('dialog').getByRole('button', { name: /Red/ }).click();
+  await a.see(/\b\d+ of 6\b/);
+  await a.tap('Red', true);
   await a.page.getByRole('dialog').getByRole('button', { name: 'All' }).click();
 
   step('invite a second person, who sees the same stock');
@@ -207,6 +254,10 @@ try {
   await b.tap('Go to my stock');
   await b.see('7 × 415 g');
   await b.shot('20-stock-dark');
+  // Rowan's own photo of the beans reached the server, so Jo's phone can show it too.
+  await b.page.getByText('Heinz Baked beans').click();
+  await b.seePhoto('Product photo');
+  await b.tap('Back');
   await b.page.getByRole('link', { name: 'Settings' }).click();
   await b.see('Only the owner can change this');
   assert.equal(await b.page.getByRole('switch', { name: 'Use coloured stickers' }).count(), 0);
@@ -278,23 +329,86 @@ try {
   await a.page.getByLabel('Quantity').fill('3');
   await a.page.getByLabel('Expiry date').fill('2028-07-15');
   await a.see('This will need a green sticker instead.');
+  // Typed in with no photo, so add one now.
+  await a.pickPhoto('Add photo');
+  await a.seePhoto('Product photo');
+  await a.see('Change photo');
   await a.shot('27-edit');
   await a.tap('Save changes');
   await a.see('15 July 2028');
   await a.page.getByText('Green sticker', { exact: true }).waitFor();
+  await a.seePhoto('Product photo');
+  await a.page.reload();
+  await a.seePhoto('Product photo');
 
-  step('connect another app, which can read the stock');
-  await a.page.goto(`${URL}/settings/apps`);
-  await a.page.getByLabel('App name').fill('Meal planner');
-  await a.tap('Make a key');
-  const key = await a.page.locator('[data-key]').textContent();
-  await a.shot('29-apps');
-  const reply = await fetch(`${URL}/mcp`, {
+  step('move some of something to another place, then put it back');
+  await a.page.goto(URL);
+  const beans = (where) => a.page.locator('button.row', { hasText: 'Heinz Baked beans' }).filter({ hasText: where }).first();
+  const qty = async () => Number(await a.page.locator('b.cond[aria-live="polite"]').first().textContent());
+  await beans('Garage rack A').click();
+  const before = await qty();
+  assert.ok(before > 1, 'needs more than one to split');
+  await a.tap('Move');
+  await a.see(`From Garage rack A (${before} there)`);
+  await a.tap('Pantry shelf 1', true);
+  await a.shot('27b-move');
+  await a.tap('Move 1 to Pantry shelf 1');
+  await a.page.getByRole('button', { name: 'Move', exact: true }).waitFor();
+  assert.equal(await qty(), before - 1, 'the rest stay where they were');
+  await a.page.goto(URL);
+  await beans('Pantry shelf 1').click();
+  assert.equal(await qty(), 1);
+  // All of it back onto the same beans with the same date, so it joins them.
+  await a.tap('Move');
+  await a.tap('Garage rack A', true);
+  await a.tap('Move 1 to Garage rack A');
+  await a.page.waitForURL(/\/item\/[^/]+$/);
+  await a.page.getByRole('button', { name: 'Move', exact: true }).waitFor();
+  assert.equal(await qty(), before, 'back together');
+  await a.page.goto(`${URL}/history`);
+  await a.page.getByRole('heading', { name: 'Used up' }).waitFor();
+  assert.equal(await a.page.getByText('Heinz Baked beans').count(), 0, 'moving is not using up');
+
+  step('connect another app by signing in and allowing it, then disconnect it');
+  // What Claude or ChatGPT does: find out how to sign in, register, then send the person to allow it.
+  const denied = await fetch(`${URL}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  assert.equal(denied.status, 401);
+  assert.match(denied.headers.get('www-authenticate'), /resource_metadata=/);
+  const meta = await fetch(`${URL}/.well-known/oauth-authorization-server`).then((r) => r.json());
+  const callback = 'http://localhost:8191/callback';
+  const { client_id } = await fetch(meta.registration_endpoint, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: 'Meal planner', redirect_uris: [callback] }),
+  }).then((r) => r.json());
+  const verifier = randomBytes(32).toString('base64url');
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  const ask = new URLSearchParams({ response_type: 'code', client_id, redirect_uri: callback, code_challenge: challenge, code_challenge_method: 'S256', state: 's1', resource: `${URL}/mcp` });
+  await a.page.goto(`${meta.authorization_endpoint}?${ask}`);
+  await a.see('Connect Meal planner?');
+  await a.see('localhost wants to see what your household has in stock');
+  await a.shot('29-connect');
+  await a.tap('Allow', true);
+  await a.page.waitForURL(/localhost:8191\/callback/);
+  const back = new globalThis.URL(a.page.url()).searchParams;
+  assert.equal(back.get('state'), 's1');
+  const tokens = await fetch(meta.token_endpoint, {
     method: 'POST',
-    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_stock', arguments: { search: 'honey' } } }),
-  }).then((r) => r.text());
-  assert.match(reply, /Clear honey/);
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'authorization_code', code: back.get('code'), client_id, redirect_uri: callback, code_verifier: verifier }),
+  }).then((r) => r.json());
+  const stock = (token) =>
+    fetch(`${URL}/mcp`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_stock', arguments: { search: 'honey' } } }),
+    });
+  assert.match(await stock(tokens.access_token).then((r) => r.text()), /Clear honey/);
+  await a.page.goto(`${URL}/settings/apps`);
+  await a.see('Meal planner');
+  await a.shot('29b-apps');
+  a.page.once('dialog', (d) => void d.accept());
+  await a.tap('Disconnect Meal planner');
+  await a.see('Nothing is connected yet.');
+  assert.equal((await stock(tokens.access_token)).status, 401, 'disconnected');
 
   step('stickers off leaves no trace outside settings');
   await a.page.goto(`${URL}/settings`);
@@ -308,6 +422,28 @@ try {
   }
   await a.page.goto(URL);
   await a.shot('28-stock-plain');
+
+  step('something past the last colour can be given one once a colour is added');
+  await a.page.goto(`${URL}/settings`);
+  await a.page.getByRole('switch', { name: 'Use coloured stickers' }).click();
+  await a.page.getByRole('switch', { name: 'Use coloured stickers', checked: true }).waitFor();
+  await typed(a, 'Basmati rice', '2030-09-30');
+  await a.tap('Save 1 to');
+  await a.see('This date is past your last sticker colour.');
+  await a.page.goto(`${URL}/settings/stickers/new`);
+  await a.tap('Save sticker');
+  await a.page.getByText('Match these to the stickers you own').waitFor();
+  await a.page.goto(URL);
+  await a.page.getByText('Basmati rice').click();
+  await a.page.getByText(/^Needs an? \w+ sticker$/).waitFor();
+  await a.see('Jul–Dec 2030');
+  await a.shot('28b-needs-sticker');
+  await a.tap('Sticker’s on');
+  await a.page.getByText(/^Needs an? \w+ sticker$/).waitFor({ state: 'detached' });
+  await a.page.locator('.stcard').getByText(/^\w+ sticker$/).waitFor();
+  await a.page.reload();
+  await a.page.locator('.stcard').getByText(/^\w+ sticker$/).waitFor();
+  assert.equal(await a.page.getByText('Sticker’s on').count(), 0);
 
   step('opens with no connection at all');
   await b.page.evaluate(() => navigator.serviceWorker.ready.then(() => 0));

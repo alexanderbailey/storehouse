@@ -24,6 +24,8 @@ await save('icon-512.png', rounded, 512);
 await save('icon-maskable-512.png', maskable, 512);
 // iPhones round the corners themselves.
 await save('apple-touch-icon.png', full, 180);
+// Built into the server: the icon Claude and other MCP clients show for the connector (PNG, under 10 KB).
+writeFileSync('../server/src/mcp-icon.png', await draw(rounded, 96));
 
 // An .ico is a short index followed by ordinary PNGs.
 const sizes = [16, 32, 48];

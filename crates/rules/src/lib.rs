@@ -44,7 +44,8 @@ pub struct Sticker {
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum Choice {
     Ok { sticker: Sticker },
-    /// Before the period we're in now, so there's no point stickering it.
+    /// Before the period we're in now, or before the first colour starts, so
+    /// there's no point stickering it.
     Past,
     /// So far ahead that the colour would come round more than once.
     TooFar,
@@ -123,13 +124,14 @@ impl StickerConfig {
     }
 
     /// The sticker for something expiring on `date`. Covers the period we're in
-    /// and one full round after it.
+    /// and one full round after it, but never anything before the start date:
+    /// the colours only stand for the periods shown in settings.
     pub fn choose(&self, date: NaiveDate, today: NaiveDate) -> Choice {
         if self.validate().is_err() {
             return Choice::TooFar;
         }
         let (Some(k), Some(now)) = (self.index_of(date), self.index_of(today)) else { return Choice::TooFar };
-        if k < now {
+        if k < now || k < 0 {
             return Choice::Past;
         }
         match self.period(k) {
@@ -220,7 +222,7 @@ mod tests {
         let c = StickerConfig::default_for(d(t));
         assert_eq!(c.start, d("2027-01-01"));
         for (date, want) in [
-            ("2026-11-30", "Pink"),
+            ("2026-11-30", "past"),
             ("2027-03-14", "Red"),
             ("2027-06-30", "Red"),
             ("2027-07-01", "Orange"),
@@ -232,6 +234,19 @@ mod tests {
         ] {
             assert_eq!(name(&c, date, t), want, "{date}");
         }
+    }
+
+    #[test]
+    fn nothing_before_the_start_date() {
+        // Today is before the colours start, so the half-year we're in has no colour,
+        // even when the last colour in the list could have come round backwards.
+        let mut c = StickerConfig::default_for(d("2026-12-22"));
+        let red = c.colours[0].clone();
+        c.colours.push(Colour { id: "red2".into(), ..red });
+        for (date, want) in [("2026-12-31", "past"), ("2026-07-01", "past"), ("2027-01-01", "Red"), ("2030-07-01", "Red"), ("2031-01-01", "too far")] {
+            assert_eq!(name(&c, date, "2026-12-22"), want, "{date}");
+        }
+        assert_eq!(c.windows(d("2026-12-22"))[0].start, d("2027-01-01"));
     }
 
     #[test]

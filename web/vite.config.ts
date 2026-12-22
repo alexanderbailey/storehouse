@@ -28,7 +28,8 @@ export default defineConfig({
         importScripts: ['push.js'],
         globPatterns: ['**/*.{js,css,html,wasm,woff2,svg,png}'],
         maximumFileSizeToCacheInBytes: 4_000_000,
-        navigateFallbackDenylist: [/^\/api\//, /^\/mcp/],
+        // The server answers these itself, including /oauth/authorize, which other apps open in the browser.
+        navigateFallbackDenylist: [/^\/api\//, /^\/mcp/, /^\/oauth\//, /^\/\.well-known\//],
         runtimeCaching: [
           {
             urlPattern: ({ url, sameOrigin }) => sameOrigin && /^\/api\/photos\/[^/]+$/.test(url.pathname),

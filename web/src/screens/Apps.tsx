@@ -1,71 +1,53 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { api } from '../api';
 import { dayMonth } from '../dates';
-import { Top } from '../ui';
+import { Top, useMe } from '../ui';
 
-type Key = { id: string; name: string; created_at: number };
+type Connection = { id: string; name: string; host: string; by: string; created_at: number; last_used_at: number | null };
 
 export function Apps() {
   const go = useNavigate();
-  const [keys, setKeys] = useState<Key[]>();
-  const [name, setName] = useState('');
-  const [fresh, setFresh] = useState('');
+  const me = useMe();
+  const [list, setList] = useState<Connection[]>();
   const [problem, setProblem] = useState('');
-  const load = () => api<Key[]>('GET', '/keys').then(setKeys);
+  const load = () => api<Connection[]>('GET', '/connections').then(setList);
   const attempt = (f: () => Promise<unknown>) => (setProblem(''), f().catch((e: Error) => setProblem(e.message)));
   useEffect(() => void attempt(load), []);
-  const add = (e: FormEvent) => {
-    e.preventDefault();
-    void attempt(async () => {
-      setFresh((await api<{ key: string }>('POST', '/keys', { name })).key);
-      setName('');
-      await load();
-    });
-  };
+  const owner = me?.user.role === 'owner';
   return (
     <div className="screen">
       <Top title="Connected apps" backLabel="Back to settings" onBack={() => go('/settings')} />
-      <form className="scroll pad" onSubmit={add}>
-        <p style={{ fontSize: 20 }}>Let another app, like a meal planner, see what you have in. It can look but not change anything.</p>
-        {keys?.map((k) => (
-          <div key={k.id} className="card between" style={{ alignItems: 'center' }}>
+      <div className="scroll pad">
+        <p style={{ fontSize: 20 }}>Let another app, like Claude, ChatGPT or a meal planner, see what you have in. It can look but not change anything.</p>
+        <div className="card stack">
+          <b>To connect one</b>
+          <span>Add a connector in the other app with this address. It will send you here to sign in and allow it.</span>
+          <span data-address style={{ overflowWrap: 'anywhere', userSelect: 'all', fontWeight: 600 }}>
+            {location.origin}/mcp
+          </span>
+        </div>
+        {list?.length === 0 && <p className="mut">Nothing is connected yet.</p>}
+        {list?.map((c) => (
+          <div key={c.id} className="card between" style={{ alignItems: 'center' }}>
             <span>
-              <b>{k.name}</b>
-              <span className="meta">Added {dayMonth(k.created_at)}</span>
+              <b>{c.name}</b>
+              <span className="meta">
+                {[c.host, owner && `allowed by ${c.by}`, `on ${dayMonth(c.created_at)}`].filter(Boolean).join(', ')}
+                {c.last_used_at && `. Last used ${dayMonth(c.last_used_at)}`}
+              </span>
             </span>
-            <button type="button" className="link" aria-label={`Remove ${k.name}`} onClick={() => confirm(`Disconnect ${k.name}?`) && void attempt(() => api('DELETE', `/keys/${k.id}`).then(load))}>
-              Remove
+            <button type="button" className="link" aria-label={`Disconnect ${c.name}`} onClick={() => confirm(`Disconnect ${c.name}? It will have to ask again.`) && void attempt(() => api('DELETE', `/connections/${c.id}`).then(load))}>
+              Disconnect
             </button>
           </div>
         ))}
-        {fresh ? (
-          <div className="card stack" style={{ border: '1.5px solid var(--mut)' }}>
-            <b>Paste these into the other app</b>
-            <span className="mut">MCP address</span>
-            <span style={{ overflowWrap: 'anywhere', userSelect: 'all', fontWeight: 600 }}>{location.origin}/mcp</span>
-            <span className="mut">Key, sent as a bearer token. You won’t see it again.</span>
-            <span data-key style={{ overflowWrap: 'anywhere', userSelect: 'all', fontWeight: 600 }}>
-              {fresh}
-            </span>
-          </div>
-        ) : (
-          <>
-            <label className="fld">
-              App name
-              <input type="text" maxLength={60} placeholder="Meal planner" value={name} onChange={(e) => setName(e.target.value)} />
-            </label>
-            <button type="submit" className="b b1" disabled={!name.trim()}>
-              Make a key
-            </button>
-          </>
-        )}
         {problem && (
           <p className="err" role="alert">
             {problem}
           </p>
         )}
-      </form>
+      </div>
     </div>
   );
 }

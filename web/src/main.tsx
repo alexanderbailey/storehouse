@@ -18,8 +18,9 @@ import { db, type Me } from './db';
 import { loadRules } from './rules';
 import { Apps } from './screens/Apps';
 import { Colours, EditColour } from './screens/Colours';
+import { Connect } from './screens/Connect';
 import { History } from './screens/History';
-import { EditItem, Item } from './screens/Item';
+import { EditItem, Item, MoveItem } from './screens/Item';
 import { Invite, Settings } from './screens/Settings';
 import { Soon } from './screens/Soon';
 import { Stock } from './screens/Stock';
@@ -34,6 +35,7 @@ function App() {
   return (
     <Routes>
       <Route path="/join/:token" element={<Join />} />
+      <Route path="/connect" element={<Connect me={s.me} out={s.out} />} />
       <Route path="*" element={<Inside {...s} />} />
     </Routes>
   );
@@ -51,6 +53,7 @@ function Inside({ me, out, ready, chosen, synced }: { me?: Me; out: boolean; rea
       <Route path="/add/*" element={<Add />} />
       <Route path="/item/:id" element={<Item />} />
       <Route path="/item/:id/edit" element={<EditItem />} />
+      <Route path="/item/:id/move" element={<MoveItem />} />
       <Route path="/expiring" element={<Soon />} />
       <Route path="/history" element={<History />} />
       <Route path="/settings" element={<Settings />} />

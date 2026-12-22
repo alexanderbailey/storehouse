@@ -1,6 +1,6 @@
 use axum::{
     body::Body,
-    http::{Request, StatusCode, header},
+    http::{HeaderMap, Request, StatusCode, header},
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -115,6 +115,29 @@ async fn resending_never_counts_twice_and_quantities_add_up() {
     // Never below zero.
     let gone = sync(&app, &me, 0, vec![change("u3", t, json!({ "kind": "batch_qty", "target": "b1", "delta": -50, "reason": "thrown" }))]).await;
     assert_eq!((gone["batches"][0]["qty"].clone(), gone["batches"][0]["last_reason"].clone()), (json!(0), json!("thrown")));
+}
+
+#[tokio::test]
+async fn moving_some_to_another_place() {
+    let app = app().await;
+    let (_, me) = sign_in(&app, "a@example.com", None).await;
+    let t = now();
+    sync(&app, &me, 0, beans(t)).await;
+    // Two of the six go to the larder, as one sync: off the old entry, onto a new one.
+    let moved = sync(&app, &me, 0, vec![
+        change("m1", t, json!({ "kind": "batch_qty", "target": "b1", "delta": -2, "reason": "moved" })),
+        change("m2", t, json!({ "kind": "batch_add", "reason": "moved", "batch": { "id": "b2", "product_id": "p1", "location": "Larder", "qty": 2, "expiry": "2027-03-14", "expiry_type": "best_before", "date_state": "set", "date_photo_id": null, "sticker": null } })),
+    ])
+    .await;
+    assert_eq!(moved["rejected"], json!([]));
+    let by_id = |id: &str| moved["batches"].as_array().unwrap().iter().find(|b| b["id"] == id).unwrap().clone();
+    assert_eq!((by_id("b1")["qty"].clone(), by_id("b1")["last_reason"].clone(), by_id("b1")["location"].clone()), (json!(4), json!("moved"), json!("Garage")));
+    assert_eq!((by_id("b2")["qty"].clone(), by_id("b2")["location"].clone()), (json!(2), json!("Larder")));
+    let logged: Vec<(i64, String)> = sqlx::query_as("SELECT delta, reason FROM stock_events WHERE id IN ('m1', 'm2') ORDER BY id").fetch_all(&app.db).await.unwrap();
+    assert_eq!(logged, vec![(-2, "moved".into()), (2, "moved".into())], "a move isn't new stock");
+    // Only a move can be given as the reason for new stock.
+    let odd = change("m3", t, json!({ "kind": "batch_add", "reason": "used", "batch": { "id": "b3", "product_id": "p1", "location": "Larder", "qty": 1, "expiry": null, "expiry_type": "best_before", "date_state": "none", "date_photo_id": null, "sticker": null } }));
+    assert_eq!(sync(&app, &me, 0, vec![odd]).await["rejected"].as_array().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -254,39 +277,202 @@ async fn one_alert_per_item_in_plain_words() {
     assert_eq!(left, 1, "phones that unsubscribed are forgotten");
 }
 
+/// A request from outside the app, as Claude or ChatGPT would send it.
+async fn raw(app: &App, method: &str, path: &str, headers: &[(&str, &str)], body: String) -> (StatusCode, HeaderMap, String) {
+    let mut req = Request::builder().method(method).uri(path).header(header::HOST, "stock.example.org").header("x-forwarded-proto", "https");
+    for (k, v) in headers {
+        req = req.header(*k, *v);
+    }
+    let res = router(app.clone()).oneshot(req.body(Body::from(body)).unwrap()).await.unwrap();
+    let (status, head) = (res.status(), res.headers().clone());
+    let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    (status, head, String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// A picture with a see-through stripe down the left.
+fn png(w: u32, h: u32) -> Vec<u8> {
+    let img = image::RgbaImage::from_fn(w, h, |x, _| if x < w / 10 { image::Rgba([0, 0, 0, 0]) } else { image::Rgba([200, 30, 30, 255]) });
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
 #[tokio::test]
-async fn other_apps_can_read_stock_with_a_key() {
+async fn photos_get_a_small_copy_once() {
+    let app = app().await;
+    let id = uuid::Uuid::new_v4().to_string();
+    crate::photos::store(&app, &id, &png(2000, 1000)).await.unwrap();
+    let small = image::load_from_memory(&crate::photos::load_thumb(&app, &id).await.unwrap().expect("a small copy")).unwrap().to_rgb8();
+    assert_eq!(small.dimensions(), (crate::photos::THUMB_EDGE, crate::photos::THUMB_EDGE / 2));
+    assert!(small.get_pixel(5, 100).0.iter().all(|&c| c > 240), "see-through went white, not black");
+    // Ones that are missing are made at start-up; ones that can't be read are just skipped.
+    std::fs::remove_file(app.cfg.data_dir.join("photos/thumbs").join(format!("{id}.jpg"))).unwrap();
+    let broken = uuid::Uuid::new_v4().to_string();
+    crate::photos::store(&app, &broken, &[0xff, 0xd8, 0xff, 0]).await.unwrap();
+    assert!(crate::photos::load_thumb(&app, &broken).await.unwrap().is_none());
+    crate::photos::backfill(app.clone()).await;
+    assert!(crate::photos::load_thumb(&app, &id).await.unwrap().is_some());
+    assert!(crate::photos::load(&app, &broken).await.is_ok(), "the photo itself is still kept");
+}
+
+#[tokio::test]
+async fn other_apps_see_history_places_and_stickers() {
+    let app = app().await;
+    let (_, me) = sign_in(&app, "a@example.com", None).await;
+    let t = now();
+    sync(&app, &me, 0, beans(t)).await;
+    sync(&app, &me, 0, vec![
+        change("u1", t, json!({ "kind": "batch_qty", "target": "b1", "delta": -1, "reason": "used" })),
+        change("u2", t, json!({ "kind": "batch_qty", "target": "b1", "delta": -1, "reason": "thrown" })),
+        change("m1", t, json!({ "kind": "batch_qty", "target": "b1", "delta": -1, "reason": "moved" })),
+        change("m2", t, json!({ "kind": "batch_add", "reason": "moved", "batch": { "id": "b2", "product_id": "p1", "location": "larder ", "qty": 1, "expiry": "2027-03-14", "expiry_type": "best_before", "date_state": "set", "date_photo_id": null, "sticker": null } })),
+        change("m3", t, json!({ "kind": "batch_add", "batch": { "id": "b3", "product_id": "p1", "location": "Larder", "qty": 2, "expiry": null, "expiry_type": "best_before", "date_state": "none", "date_photo_id": null, "sticker": null } })),
+    ])
+    .await;
+
+    let h = crate::mcp::history(&app, Default::default()).await.unwrap();
+    let reasons: Vec<&str> = h["changes"].as_array().unwrap().iter().map(|c| c["reason"].as_str().unwrap()).collect();
+    assert!(!reasons.contains(&"moved") && reasons.iter().filter(|r| **r == "added").count() == 2, "moves aren't new stock: {h}");
+    assert_eq!(h["totals"][0]["change_by_reason"], json!({ "added": 8, "used": -1, "thrown": -1 }), "{h}");
+    let moves = crate::mcp::history(&app, crate::mcp::Since { reason: Some("moved".into()), ..Default::default() }).await.unwrap();
+    assert_eq!(moves["changes"].as_array().unwrap().len(), 2, "{moves}");
+
+    // "Larder" and "larder " are one place.
+    let p = crate::mcp::places(&app).await.unwrap();
+    assert_eq!(p["places"], json!([{ "name": "Garage", "entries": 1, "items": 3 }, { "name": "Larder", "entries": 2, "items": 3 }]), "{p}");
+
+    let barcode = crate::mcp::list(&app, crate::mcp::Filter { barcode: Some("5000157024671".into()), ..Default::default() }).await.unwrap();
+    assert_eq!((barcode["items"].as_array().unwrap().len(), barcode["items"][0]["id"].clone()), (3, json!("b1")), "{barcode}");
+
+    assert_eq!(crate::mcp::stickers(&app, Default::default()).await.unwrap()["on"], false);
+    let config = storehouse_rules::StickerConfig::default_for(chrono::Utc::now().date_naive());
+    sync(&app, &me, 0, vec![change("s1", now(), json!({ "kind": "setting", "key": "stickers", "value": { "on": true, "config": config } }))]).await;
+    // Well inside the colours, wherever in the half-year today is.
+    let soon = (chrono::Utc::now() + chrono::Duration::days(200)).date_naive().to_string();
+    let s = crate::mcp::stickers(&app, crate::mcp::StickerFor { date: Some(soon) }).await.unwrap();
+    assert_eq!(s["colours"].as_array().unwrap().len(), config.colours.len(), "{s}");
+    assert!(s["for_date"]["sticker"].is_string(), "{s}");
+}
+
+#[tokio::test]
+async fn other_apps_connect_by_asking_and_can_read_stock() {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use sha2::{Digest, Sha256};
     let app = app().await;
     let (_, me) = sign_in(&app, "a@example.com", None).await;
     sync(&app, &me, 0, beans(now())).await;
-    let ask = async |key: &str, body: Value| {
-        let req = Request::builder()
-            .method("POST")
-            .uri("/mcp")
-            .header(header::HOST, "stock.example.org")
-            .header(header::CONTENT_TYPE, "application/json")
-            .header(header::ACCEPT, "application/json, text/event-stream")
-            .header("mcp-protocol-version", "2025-06-18")
-            .header(header::AUTHORIZATION, format!("Bearer {key}"))
-            .body(Body::from(body.to_string()))
-            .unwrap();
-        let res = router(app.clone()).oneshot(req).await.unwrap();
-        let status = res.status();
-        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
-        (status, String::from_utf8_lossy(&bytes).into_owned())
+    let mcp = async |token: &str, body: Value| {
+        let auth = format!("Bearer {token}");
+        raw(&app, "POST", "/mcp", &[("content-type", "application/json"), ("accept", "application/json, text/event-stream"), ("mcp-protocol-version", "2025-06-18"), ("authorization", &auth)], body.to_string()).await
     };
     let hello = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "t", "version": "1" } } });
-    assert_eq!(ask("wrong", hello.clone()).await.0, StatusCode::UNAUTHORIZED);
-    let key = call(&app, "POST", "/keys", &me, json!({ "name": "Meals" })).await.1["key"].as_str().unwrap().to_owned();
-    let (s, body) = ask(&key, hello).await;
+    let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "list_stock", "arguments": { "category": "tins" } } });
+
+    // Without a token, the app is told where to find out how to sign in.
+    let (s, head, _) = mcp("nonsense", hello.clone()).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let pointer = head[header::WWW_AUTHENTICATE].to_str().unwrap();
+    assert!(pointer.contains(r#"resource_metadata="https://stock.example.org/.well-known/oauth-protected-resource/mcp""#), "{pointer}");
+    let (_, _, body) = raw(&app, "GET", "/.well-known/oauth-protected-resource/mcp", &[], String::new()).await;
+    let resource: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!((resource["resource"].clone(), resource["authorization_servers"][0].clone()), (json!("https://stock.example.org/mcp"), json!("https://stock.example.org")));
+    let (_, _, body) = raw(&app, "GET", "/.well-known/oauth-authorization-server", &[], String::new()).await;
+    let meta: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!((meta["code_challenge_methods_supported"].clone(), meta["token_endpoint"].clone()), (json!(["S256"]), json!("https://stock.example.org/oauth/token")));
+
+    // It registers itself. Only https, or http back to the same computer.
+    let (s, _, _) = raw(&app, "POST", "/oauth/register", &[("content-type", "application/json")], json!({ "redirect_uris": ["http://evil.example/cb"] }).to_string()).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _, body) = raw(&app, "POST", "/oauth/register", &[("content-type", "application/json")], json!({ "client_name": "Claude", "redirect_uris": ["https://claude.ai/api/mcp/auth_callback"] }).to_string()).await;
+    assert_eq!(s, StatusCode::CREATED, "{body}");
+    let client = serde_json::from_str::<Value>(&body).unwrap()["client_id"].as_str().unwrap().to_owned();
+
+    // A person in the household sees who is asking, and allows it.
+    let verifier = "a-long-random-verifier-that-is-at-least-43-characters";
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    let ask = |redirect: &str| {
+        format!("?response_type=code&client_id={client}&redirect_uri={redirect}&code_challenge={challenge}&code_challenge_method=S256&state=xyz&resource=https%3A%2F%2Fstock.example.org%2Fmcp")
+    };
+    let good = ask("https%3A%2F%2Fclaude.ai%2Fapi%2Fmcp%2Fauth_callback");
+    let (s, head, _) = raw(&app, "GET", &format!("/oauth/authorize{good}"), &[], String::new()).await;
+    assert!(s.is_redirection() && head[header::LOCATION].to_str().unwrap().starts_with("/connect?"), "{s}");
+    let call_q = async |method: &str, path: String, body: Value| {
+        raw(&app, method, &path, &[("content-type", "application/json"), ("cookie", &me)], body.to_string()).await
+    };
+    let (s, _, body) = call_q("GET", format!("/api/oauth/request{good}"), json!(null)).await;
     assert_eq!(s, StatusCode::OK, "{body}");
-    assert!(body.contains("storehouse"), "{body}");
-    let list = |args: Value| json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "list_stock", "arguments": args } });
-    let (_, body) = ask(&key, list(json!({ "category": "tins" }))).await;
+    assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), json!({ "client_name": "Claude", "redirect_host": "claude.ai" }));
+    let (s, _, _) = call_q("GET", format!("/api/oauth/request{}", ask("https%3A%2F%2Fevil.example%2Fcb")), json!(null)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "an address it didn't register");
+    let approve = async || {
+        let (_, _, body) = call_q("POST", format!("/api/oauth/approve{good}"), json!({ "allow": true })).await;
+        let back = serde_json::from_str::<Value>(&body).unwrap()["redirect"].as_str().unwrap().to_owned();
+        assert!(back.starts_with("https://claude.ai/api/mcp/auth_callback?"), "{back}");
+        let q = crate::oauth::query_of(&back);
+        assert_eq!((q["state"].as_str(), q["iss"].as_str()), ("xyz", "https://stock.example.org"));
+        q["code"].clone()
+    };
+    let (_, _, body) = call_q("POST", format!("/api/oauth/approve{good}"), json!({ "allow": false })).await;
+    assert!(body.contains("error=access_denied"), "{body}");
+
+    // The code becomes tokens only with the matching verifier, and only once.
+    let exchange = async |form: String| {
+        let (s, _, body) = raw(&app, "POST", "/oauth/token", &[("content-type", "application/x-www-form-urlencoded")], form).await;
+        (s, serde_json::from_str::<Value>(&body).unwrap())
+    };
+    let code = approve().await;
+    let by_code = |code: &str, verifier: &str| format!("grant_type=authorization_code&code={code}&client_id={client}&redirect_uri=https%3A%2F%2Fclaude.ai%2Fapi%2Fmcp%2Fauth_callback&code_verifier={verifier}");
+    let (s, v) = exchange(by_code(&code, "the-wrong-verifier-the-wrong-verifier-the-wrong")).await;
+    assert_eq!((s, v["error"].clone()), (StatusCode::BAD_REQUEST, json!("invalid_grant")));
+    assert_eq!(exchange(by_code(&code, verifier)).await.1["error"], "invalid_grant", "a code works once, even after a wrong try");
+    let code = approve().await;
+    let (s, tokens) = exchange(by_code(&code, verifier)).await;
+    assert_eq!(s, StatusCode::OK, "{tokens}");
+    let access = tokens["access_token"].as_str().unwrap().to_owned();
+    let (s, _, body) = mcp(&access, hello.clone()).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    // Claude shows the connector's icon only from a small inline PNG.
+    assert!(body.contains(r#""title":"Storehouse""#) && body.contains("data:image/png;base64,iVBOR"), "{body}");
+    let (_, _, body) = mcp(&access, list.clone()).await;
     assert!(body.contains("Beans") && body.contains("2027-03-14"), "{body}");
-    let (_, body) = ask(&key, list(json!({ "search": "jam" }))).await;
-    assert!(!body.contains("Beans"), "{body}");
-    let id = call(&app, "GET", "/keys", &me, json!({})).await.1[0]["id"].as_str().unwrap().to_owned();
-    call(&app, "DELETE", &format!("/keys/{id}"), &me, json!({})).await;
-    assert_eq!(ask(&key, list(json!({}))).await.0, StatusCode::UNAUTHORIZED);
+    // It can see a photo, sent as a picture it can look at.
+    let photo = uuid::Uuid::new_v4().to_string();
+    crate::photos::store(&app, &photo, &png(900, 600)).await.unwrap();
+    sync(&app, &me, 0, vec![change("ph", now(), json!({ "kind": "product_edit", "target": "p1", "fields": { "photo_id": photo } }))]).await;
+    let look = |which: &str| json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "item_photo", "arguments": { "id": "b1", "which": which } } });
+    let (_, _, body) = mcp(&access, look("product")).await;
+    let shown: Value = serde_json::from_str(&body).unwrap();
+    let content = &shown["result"]["content"];
+    assert_eq!((content[0]["text"].clone(), content[1]["type"].clone(), content[1]["mimeType"].clone()), (json!("Beans, kept in Garage"), json!("image"), json!("image/jpeg")), "{body}");
+    let (_, _, body) = mcp(&access, look("date")).await;
+    assert!(body.contains("There's no date photo of Beans") && body.contains(r#""isError":true"#), "{body}");
+
+    // Refresh tokens change every time. Using an old one again ends the connection.
+    let refresh = |t: &str| format!("grant_type=refresh_token&refresh_token={t}&client_id={client}");
+    let first = tokens["refresh_token"].as_str().unwrap().to_owned();
+    let (s, next) = exchange(refresh(&first)).await;
+    assert_eq!(s, StatusCode::OK, "{next}");
+    let access2 = next["access_token"].as_str().unwrap().to_owned();
+    assert_eq!(mcp(&access2, list.clone()).await.0, StatusCode::OK);
+    assert_eq!(exchange(refresh(&first)).await.1["error"], "invalid_grant");
+    assert_eq!(mcp(&access2, list.clone()).await.0, StatusCode::UNAUTHORIZED, "reuse cut it off");
+
+    // Connected apps are listed, and disconnecting stops them.
+    let code = approve().await;
+    let access3 = exchange(by_code(&code, verifier)).await.1["access_token"].as_str().unwrap().to_owned();
+    let (_, listed, _) = call(&app, "GET", "/connections", &me, json!(null)).await;
+    assert_eq!((listed[0]["name"].clone(), listed[0]["host"].clone(), listed.as_array().unwrap().len()), (json!("Claude"), json!("claude.ai"), 1));
+    let id = listed[0]["id"].as_str().unwrap().to_owned();
+    call(&app, "DELETE", &format!("/connections/{id}"), &me, json!(null)).await;
+    assert_eq!(mcp(&access3, list).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn other_discovery_addresses_are_not_the_app() {
+    // Clients probe these. The app's page with a 200 would look like broken settings.
+    let app = app().await;
+    for path in ["/.well-known/openid-configuration", "/.well-known/oauth-protected-resource/other"] {
+        let res = router(app.clone()).oneshot(Request::builder().uri(path).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND, "{path}");
+    }
 }

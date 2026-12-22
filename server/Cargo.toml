@@ -1,0 +1,29 @@
+[package]
+name = "storehouse"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+storehouse-rules = { path = "../crates/rules" }
+serde.workspace = true
+serde_json.workspace = true
+chrono = { workspace = true, features = ["clock"] }
+chrono-tz = "0.10"
+anyhow = "1"
+axum = "0.8"
+base64 = "0.22"
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "ring", "webpki-roots"] }
+mime_guess = "2"
+rand = "0.9"
+reqwest = { version = "0.13", features = ["json", "query"] }
+rust-embed = "8"
+sha2 = "0.10"
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "fs", "time"] }
+tower-http = { version = "0.7", features = ["trace", "compression-gzip", "set-header"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

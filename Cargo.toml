@@ -1,0 +1,25 @@
+[workspace]
+members = ["crates/rules", "crates/rules-wasm", "server"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["serde", "std"] }
+
+[profile.release]
+lto = true
+strip = true
+
+[profile.release.package.storehouse-rules-wasm]
+opt-level = "s"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

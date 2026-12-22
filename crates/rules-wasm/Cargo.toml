@@ -1,0 +1,10 @@
+[package]
+name = "storehouse-rules-wasm"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+storehouse-rules = { path = "../rules" }

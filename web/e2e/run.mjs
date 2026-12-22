@@ -1,0 +1,321 @@
+// Drives the built app in a phone-sized browser. Run `npm run e2e`.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { chromium } from 'playwright';
+import { barcodeVideo, services } from './fake.mjs';
+
+const dir = mkdtempSync(join(tmpdir(), 'storehouse-e2e-'));
+const shots = process.env.SHOTS;
+if (shots) mkdirSync(shots, { recursive: true });
+barcodeVideo(join(dir, 'cam.y4m'), '5000157024671');
+const fake = await services(8191);
+const URL = 'http://localhost:8190';
+let log = '';
+const server = spawn(process.env.STOREHOUSE_BIN ?? '../target/debug/storehouse', [], {
+  env: { ...process.env, PORT: '8190', DATA_DIR: join(dir, 'data'), AI_BASE_URL: 'http://localhost:8191/v1', AI_MODEL: 'test-model', AI_API_KEY: 'k', PRODUCT_LOOKUP_URL: 'http://localhost:8191', NO_PROXY: 'localhost', NO_COLOR: '1' },
+});
+for (const s of [server.stdout, server.stderr]) s.on('data', (d) => (log += d));
+for (let i = 0; i < 100 && !(await fetch(`${URL}/api/health`).catch(() => null)); i++) await new Promise((r) => setTimeout(r, 50));
+
+const browser = await chromium.launch({
+  ...(process.env.CHROMIUM && { executablePath: process.env.CHROMIUM }),
+  args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${join(dir, 'cam.y4m')}`],
+});
+const problems = [];
+async function phone(name, options = {}) {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'en-GB', timezoneId: 'Europe/London', permissions: ['camera'], ...options });
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  // Most of the app depends on today's date, so start every phone on the same one.
+  await page.clock.install({ time: new Date('2026-12-22T10:00:00Z') });
+  page.on('pageerror', (e) => problems.push(`${name}: ${e}`));
+  page.on('console', (m) => m.type() === 'error' && !/Failed to load resource|ERR_INTERNET/.test(m.text()) && problems.push(`${name}: ${m.text()}`));
+  const tap = (label, exact = false) => page.getByRole('button', { name: label, exact }).click();
+  const see = (text) => page.getByText(text).first().waitFor();
+  const shot = async (n) => shots && (await page.waitForTimeout(350), await page.screenshot({ path: join(shots, `${n}.png`) }));
+  const signIn = async (email) => {
+    await page.getByLabel('Your email').fill(email);
+    await tap('Email me a code');
+    await page.getByLabel('Your code').waitFor();
+    const codes = [...log.matchAll(new RegExp(`${email}: (\\d{6})`, 'g'))];
+    await page.getByLabel('Your code').fill(codes.at(-1)[1]);
+    await tap('Sign in');
+  };
+  return { context, page, tap, see, shot, signIn };
+}
+const step = (s) => console.log('·', s);
+
+try {
+  const a = await phone('Rowan');
+  step('sign in and choose stickers');
+  await a.page.goto(URL);
+  await a.shot('01-sign-in');
+  await a.signIn('rowan@example.com');
+  await a.page.getByLabel('Your name').fill('Rowan');
+  await a.tap('Carry on');
+  await a.see('Want to see what to eat first');
+  await a.shot('02-stickers');
+  await a.tap('Yes, use stickers');
+  await a.tap('Go to my stock');
+  await a.see('Your shelves are empty');
+  await a.shot('03-empty');
+
+  step('scan a known barcode, read a clear date');
+  fake.state.product = { product_name: 'Baked beans', brands: 'Heinz', quantity: '415g', categories_tags: ['en:canned-foods'] };
+  fake.state.date = { dates: [{ day: 14, month: 3, year: 2027 }], sure: true, reason: '', type: 'best_before' };
+  await a.tap('Add item');
+  await a.see('Found it');
+  await a.see('Heinz Baked beans');
+  await a.see('415 g · Tins');
+  await a.shot('04-found');
+  await a.tap('Yes, that’s it');
+  await a.page.locator('.shut:enabled').waitFor();
+  await a.shot('05-date-camera');
+  await a.tap('Take photo of the date');
+  await a.see('14 March 2027');
+  await a.see('in 3 months');
+  await a.shot('06-confirm');
+  await a.tap('Date is right');
+  await a.tap('6', true);
+  await a.page.getByLabel('Name the place').fill('Garage rack A');
+  await a.shot('07-quantity');
+  await a.tap('Save 6 to Garage rack A');
+  await a.see('Grab 6 red stickers');
+  await a.see('Jan–Jun 2027');
+  await a.shot('08-added');
+
+  step('scan it again: our own copy answers, and the same thing is topped up');
+  fake.state.product = null;
+  await a.tap('Add another');
+  await a.see('Found it');
+  await a.tap('Yes, that’s it');
+  await a.page.locator('.shut:enabled').waitFor();
+  await a.tap('Take photo of the date');
+  await a.tap('Date is right');
+  await a.tap('Save 1 to Garage rack A');
+  await a.see('Grab a red sticker');
+  await a.tap('Done');
+  await a.see('7 × 415 g');
+  await a.see('1 item');
+
+  step('photograph a label, then choose between two possible dates');
+  fake.state.label = { name: 'Farm shop damson jam', size: '340 g', category: 'Spreads' };
+  fake.state.date = { dates: [{ day: 14, month: 9, year: 27 }, { day: 19, month: 9, year: 27 }], sure: false, reason: 'The second digit is smudged.', type: 'best_before' };
+  fake.state.strict = false; // an AI service without structured output
+  await a.page.route('**/api/lookup/*', (r) => r.fulfill({ json: { product: null } }));
+  await a.tap('Add item');
+  // The camera always shows our beans, so go through "Something else" instead.
+  await a.see('Found it');
+  await a.page.goBack();
+  await a.page.evaluate(() => 0);
+  await a.page.getByRole('button', { name: 'Something else' }).or(a.page.getByRole('button', { name: 'No barcode? Photograph label' })).first().click();
+  await a.page.locator('.shut:enabled').waitFor();
+  await a.shot('09-label');
+  await a.tap('Take photo');
+  await a.see('Check the details');
+  assert.equal(await a.page.getByLabel('Name').inputValue(), 'Farm shop damson jam');
+  await a.shot('10-check');
+  await a.tap('Looks right');
+  await a.page.locator('.shut:enabled').waitFor();
+  await a.tap('Take photo of the date');
+  await a.see('The second digit is smudged.');
+  await a.shot('11-unsure');
+  await a.tap('19 September 2027');
+  await a.tap('Change the date');
+  await a.tap('Earlier day');
+  await a.see('18 September 2027');
+  await a.tap('Use by');
+  await a.tap('Date is right');
+  await a.tap('Save 1 to Garage rack A');
+  await a.see('Grab an orange sticker');
+  await a.tap('Done');
+  await a.see('Farm shop damson jam');
+  assert.equal(fake.state.requests[0].auth, 'Bearer k');
+  assert.equal(fake.state.requests[0].ask.model, 'test-model');
+
+  const typed = async (p, name, date, { by = 'Best before', where } = {}) => {
+    await p.page.goto(`${URL}/add/scan`);
+    await p.tap('Type it in');
+    await p.page.getByLabel('Name').fill(name);
+    await p.tap('Looks right');
+    if (!date) await p.tap('No date');
+    else {
+      await p.tap('Set by hand');
+      await p.page.getByLabel('Or pick from the calendar').fill(date);
+      await p.tap(by);
+      await p.tap('Date is right');
+    }
+    if (where) {
+      await p.tap('Somewhere else');
+      await p.page.getByLabel('Or somewhere new').fill(where);
+    }
+  };
+  step('type things in, with and without dates');
+  // The camera would jump in with the barcode first, so cover it.
+  await a.page.addInitScript(() => (navigator.mediaDevices.getUserMedia = () => Promise.reject(new Error('covered'))));
+  await typed(a, 'Clear honey', null, { where: 'Pantry shelf 1' });
+  await a.tap('Save 1 to Pantry shelf 1');
+  await a.see('No sticker needed.');
+  await typed(a, 'Fresh gnocchi', '2026-12-24', { by: 'Use by', where: 'Fridge' });
+  await a.tap('Save 1 to Fridge');
+  await a.see('Grab a pink sticker');
+  await typed(a, 'Smoked bacon', '2026-12-19', { by: 'Use by' });
+  await a.tap('Save 1 to Fridge');
+  await a.see('Grab a pink sticker');
+  await a.tap('Done');
+
+  step('warn when a colour comes round again, and swap it');
+  await typed(a, 'Tinned butter', '2030-02-28');
+  await a.see('Pink is still on 2 older items');
+  await a.shot('12-reuse');
+  await a.tap('Choose another colour');
+  await a.page.getByRole('button', { name: 'White', exact: true }).click();
+  await a.shot('13-edit-colour');
+  await a.tap('Save sticker');
+  await a.tap('Save 1 to Fridge');
+  await a.see('Grab a white sticker');
+  await a.shot('14-white');
+  await a.tap('Done');
+  await a.see('Fresh gnocchi');
+  assert.equal(await a.page.locator('.stk', { hasText: 'Pink' }).count(), 2, 'existing items keep their colour');
+  await a.shot('15-stock');
+  await a.page.getByRole('button', { name: 'Colour' }).click();
+  await a.shot('16-filter');
+  await a.page.getByRole('dialog').getByRole('button', { name: /White/ }).click();
+  await a.see('1 of 6');
+  await a.tap('White', true);
+  await a.page.getByRole('dialog').getByRole('button', { name: 'All' }).click();
+
+  step('invite a second person, who sees the same stock');
+  await a.page.getByRole('link', { name: 'Settings' }).click();
+  await a.shot('17-settings');
+  await a.tap('Invite someone');
+  const link = await a.page.getByText(/\/join\//).textContent();
+  await a.shot('18-invite');
+  const b = await phone('Jo', { colorScheme: 'dark' });
+  await b.page.goto(link);
+  await b.see('Rowan invited you');
+  await b.see('1 person, 6 items');
+  await b.shot('19-join');
+  await b.tap('Join and sign in');
+  await b.signIn('jo@example.com');
+  await b.page.getByLabel('Your name').fill('Jo');
+  await b.tap('Carry on');
+  await b.tap('Go to my stock');
+  await b.see('7 × 415 g');
+  await b.shot('20-stock-dark');
+  await b.page.getByRole('link', { name: 'Settings' }).click();
+  await b.see('Only the owner can change this');
+  assert.equal(await b.page.getByRole('switch').count(), 0);
+
+  step('both use some while Jo is offline, and it adds up');
+  await b.page.getByRole('link', { name: 'Stock' }).click();
+  await b.context.setOffline(true);
+  await b.see('You’re offline.');
+  await b.page.getByText('Heinz Baked beans').click();
+  await b.tap('Use one');
+  await b.see('Used one. 6 left.');
+  await b.shot('21-used-dark');
+  await b.tap('Use one');
+  await b.see('5 left.');
+  await b.tap('Undo');
+  await b.tap('Use one');
+  await a.page.goto(URL);
+  await a.page.getByText('Heinz Baked beans').click();
+  await a.tap('Use one');
+  await a.see('Used one. 6 left.');
+
+  step('add offline: the date photo waits, then comes back to be checked');
+  fake.state.date = { dates: [{ day: null, month: 6, year: 2028 }], sure: true, reason: '', type: 'best_before' };
+  await b.tap('Back');
+  await b.page.getByText('You’re offline.').waitFor();
+  await b.tap('Add item');
+  await b.see('Found it');
+  await b.tap('Yes, that’s it');
+  await b.page.locator('.shut:enabled').waitFor();
+  await b.tap('Take photo of the date');
+  await b.see('We’ll read this when you’re back online');
+  await b.shot('22-photo-saved');
+  await b.tap('Carry on');
+  await b.tap('Save 1 to');
+  await b.see('once the date is read');
+  await b.tap('Done');
+  await b.see('Waiting to sync');
+  await b.shot('23-offline');
+  await b.context.setOffline(false);
+  await b.page.getByText('You’re offline.').waitFor({ state: 'detached' });
+  await b.see('4 × 415 g');
+  for (let i = 0; i < 20 && !(await b.page.getByText('1 date to check').count()); i++) {
+    await b.page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await b.page.waitForTimeout(250);
+  }
+  await b.page.getByText('1 date to check').click();
+  await b.see('30 June 2028');
+  await b.tap('Date is right');
+  await b.see('Grab a yellow sticker');
+  await b.see('Jan–Jun 2028');
+  await b.tap('Done');
+
+  step('expired food is thrown away, and shows in history');
+  await a.page.goto(`${URL}/expiring`);
+  await a.see('Past use by. Don’t eat it');
+  await a.shot('24-expiring');
+  await a.page.getByText('Smoked bacon').click();
+  await a.tap('Throw one away');
+  await a.tap('All gone. Back to stock');
+  await a.page.getByRole('link', { name: 'History' }).click();
+  await a.see('Thrown away');
+  await a.shot('25-history');
+
+  step('edit an item');
+  await a.page.getByRole('link', { name: 'Stock' }).click();
+  await a.page.getByText('Clear honey').click();
+  await a.shot('26-details');
+  await a.tap('Edit');
+  await a.page.getByLabel('Quantity').fill('3');
+  await a.page.getByLabel('Expiry date').fill('2028-07-15');
+  await a.see('This will need a green sticker instead.');
+  await a.shot('27-edit');
+  await a.tap('Save changes');
+  await a.see('15 July 2028');
+  await a.page.getByText('Green sticker', { exact: true }).waitFor();
+
+  step('stickers off leaves no trace outside settings');
+  await a.page.goto(`${URL}/settings`);
+  await a.page.getByRole('switch').click();
+  for (const path of ['/', '/expiring', '/history']) {
+    await a.page.goto(URL + path);
+    await a.page.locator('.nav').waitFor();
+    assert.doesNotMatch(await a.page.locator('body').innerText(), /sticker|colour/i, path);
+    assert.equal(await a.page.locator('.stk').count(), 0);
+  }
+  await a.page.goto(URL);
+  await a.shot('28-stock-plain');
+
+  step('opens with no connection at all');
+  await b.page.evaluate(() => navigator.serviceWorker.ready.then(() => 0));
+  await b.page.reload();
+  await b.see('Heinz Baked beans');
+  await b.context.setOffline(true);
+  await b.page.reload();
+  await b.see('Heinz Baked beans');
+
+  assert.deepEqual(problems, []);
+  console.log('All good');
+} catch (e) {
+  for (const [i, c] of browser.contexts().entries()) for (const p of c.pages()) {
+    console.log(`--- phone ${i} at ${p.url()}\n${await p.locator('body').innerText().catch(() => '')}`);
+    if (shots) await p.screenshot({ path: join(shots, `fail-${i}.png`) }).catch(() => {});
+  }
+  console.log(log.split('\n').filter((l) => /WARN|ERROR/.test(l)).slice(-15).join('\n'), problems);
+  console.error(e);
+  process.exitCode = 1;
+} finally {
+  await browser.close();
+  server.kill();
+  fake.close();
+  rmSync(dir, { recursive: true, force: true });
+}

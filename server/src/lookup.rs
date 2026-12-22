@@ -124,6 +124,7 @@ fn full_name(name: &str, brands: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::full_name;
     #[test]
     fn sizes_and_categories() {
         assert_eq!(super::tidy_size("415g"), "415 g");

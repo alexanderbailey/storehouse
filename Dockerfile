@@ -30,7 +30,7 @@ RUN --mount=type=cache,id=storehouse-cargo-registry,target=/usr/local/cargo/regi
     && cp target/release/storehouse /usr/local/bin/storehouse
 
 # Every test, using the same caches. Not part of a normal build; run it with
-#   docker build --target test --shm-size 512m .
+#   docker build --target test --shm-size 512m --output type=cacheonly .
 # The browser is installed before any code is copied, so it stays cached. Everything here builds in
 # debug mode, which only recompiles what changed, so tests never wait for the optimised release build.
 FROM deps AS test

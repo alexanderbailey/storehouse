@@ -16,14 +16,20 @@ Status: planning only. Nothing has been built yet.
 2. If the barcode isn't found, photograph the label. AI fills in the details and the photo is saved.
 3. Photograph the expiry date. AI reads it, and you confirm or correct it.
 4. Set the quantity and location ("3, garage").
-5. The app tells you which colour sticker to put on it.
+5. If the household uses stickers, the app tells you which colour to put on it.
 
 - Everything can also be typed in by hand.
 - Any supplies can be added, not just food. Each item has a category, and the expiry date is optional.
 - Each date is marked as "best before" or "use by".
 - Items with the same expiry date share one entry (6 tins, one entry). A different date gets its own entry.
 
-## Stickers
+## Stickers (optional)
+
+- Each household chooses whether to use stickers during setup, and can switch them on or off later in settings
+- With stickers off, nothing about them appears anywhere, and the rest of the app works the same
+- Switching them off keeps the colour setup, in case they're switched back on
+
+When stickers are on:
 
 - Default: 7 colours, each covering a fixed half-year (Jan–Jun, Jul–Dec), so 3.5 years in total
 - Placeholder colours: red, orange, yellow, green, blue, purple, pink
@@ -32,7 +38,7 @@ Status: planning only. Nothing has been built yet.
 
 ## Finding and using stock
 
-- Search, and filter by category, colour, location or expiry
+- Search, and filter by category, location or expiry (and by colour, if stickers are on)
 - "Use one" button to reduce the quantity
 - Used-up items move to a history, where they can be quickly added again
 - Expired items stay in the list, clearly marked, until someone removes them
@@ -48,7 +54,7 @@ Status: planning only. Nothing has been built yet.
 
 - Built-in sign-in, with invite links
 - Everyone can add, edit and use stock
-- Only the owner can invite people or change the sticker setup
+- Only the owner can invite people or change the sticker setup, including switching stickers on or off
 
 ## Offline
 

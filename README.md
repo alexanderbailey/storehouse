@@ -51,3 +51,7 @@ npm run dev                # or this alongside it, to see web changes as you mak
 ```
 
 Tests: `cargo test`, `npm test`, and `npm run e2e`, which drives the whole app in a browser with a pretend camera and AI service.
+
+Or all of them in Docker, without installing anything: `docker build --target test --shm-size 512m .`
+
+The Dockerfile needs BuildKit (Docker's `buildx`), which keeps compiled libraries in a cache so rebuilds take a minute or two. `docker builder prune` empties that cache; `docker builder prune --filter type!=exec.cachemount` clears everything else.

@@ -30,6 +30,8 @@ export function services(port) {
     req.on('data', (c) => (body += c));
     req.on('end', () => {
       const send = (v, code = 200) => res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(v));
+      // Where a connecting app would be sent back to after someone allows it.
+      if (req.url.startsWith('/callback')) return res.writeHead(200, { 'content-type': 'text/plain' }).end('connected');
       if (req.url.startsWith('/api/v2/product/')) return state.product ? send({ product: state.product, status: 1 }) : send({ status: 0 }, 404);
       const ask = JSON.parse(body);
       state.requests.push({ auth: req.headers.authorization, ask });

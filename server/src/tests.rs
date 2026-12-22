@@ -1,6 +1,6 @@
 use axum::{
     body::Body,
-    http::{Request, StatusCode, header},
+    http::{HeaderMap, Request, StatusCode, header},
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -115,6 +115,26 @@ async fn resending_never_counts_twice_and_quantities_add_up() {
     // Never below zero.
     let gone = sync(&app, &me, 0, vec![change("u3", t, json!({ "kind": "batch_qty", "target": "b1", "delta": -50, "reason": "thrown" }))]).await;
     assert_eq!((gone["batches"][0]["qty"].clone(), gone["batches"][0]["last_reason"].clone()), (json!(0), json!("thrown")));
+}
+
+#[tokio::test]
+async fn moving_some_to_another_place() {
+    let app = app().await;
+    let (_, me) = sign_in(&app, "a@example.com", None).await;
+    let t = now();
+    sync(&app, &me, 0, beans(t)).await;
+    // Two of the six go to the larder, as one sync: off the old entry, onto a new one.
+    let moved = sync(&app, &me, 0, vec![
+        change("m1", t, json!({ "kind": "batch_qty", "target": "b1", "delta": -2, "reason": "moved" })),
+        change("m2", t, json!({ "kind": "batch_add", "batch": { "id": "b2", "product_id": "p1", "location": "Larder", "qty": 2, "expiry": "2027-03-14", "expiry_type": "best_before", "date_state": "set", "date_photo_id": null, "sticker": null } })),
+    ])
+    .await;
+    assert_eq!(moved["rejected"], json!([]));
+    let by_id = |id: &str| moved["batches"].as_array().unwrap().iter().find(|b| b["id"] == id).unwrap().clone();
+    assert_eq!((by_id("b1")["qty"].clone(), by_id("b1")["last_reason"].clone(), by_id("b1")["location"].clone()), (json!(4), json!("moved"), json!("Garage")));
+    assert_eq!((by_id("b2")["qty"].clone(), by_id("b2")["location"].clone()), (json!(2), json!("Larder")));
+    let logged: (i64, String) = sqlx::query_as("SELECT delta, reason FROM stock_events WHERE id = 'm1'").fetch_one(&app.db).await.unwrap();
+    assert_eq!(logged, (-2, "moved".into()));
 }
 
 #[tokio::test]
@@ -254,39 +274,126 @@ async fn one_alert_per_item_in_plain_words() {
     assert_eq!(left, 1, "phones that unsubscribed are forgotten");
 }
 
+/// A request from outside the app, as Claude or ChatGPT would send it.
+async fn raw(app: &App, method: &str, path: &str, headers: &[(&str, &str)], body: String) -> (StatusCode, HeaderMap, String) {
+    let mut req = Request::builder().method(method).uri(path).header(header::HOST, "stock.example.org").header("x-forwarded-proto", "https");
+    for (k, v) in headers {
+        req = req.header(*k, *v);
+    }
+    let res = router(app.clone()).oneshot(req.body(Body::from(body)).unwrap()).await.unwrap();
+    let (status, head) = (res.status(), res.headers().clone());
+    let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    (status, head, String::from_utf8_lossy(&bytes).into_owned())
+}
+
 #[tokio::test]
-async fn other_apps_can_read_stock_with_a_key() {
+async fn other_apps_connect_by_asking_and_can_read_stock() {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use sha2::{Digest, Sha256};
     let app = app().await;
     let (_, me) = sign_in(&app, "a@example.com", None).await;
     sync(&app, &me, 0, beans(now())).await;
-    let ask = async |key: &str, body: Value| {
-        let req = Request::builder()
-            .method("POST")
-            .uri("/mcp")
-            .header(header::HOST, "stock.example.org")
-            .header(header::CONTENT_TYPE, "application/json")
-            .header(header::ACCEPT, "application/json, text/event-stream")
-            .header("mcp-protocol-version", "2025-06-18")
-            .header(header::AUTHORIZATION, format!("Bearer {key}"))
-            .body(Body::from(body.to_string()))
-            .unwrap();
-        let res = router(app.clone()).oneshot(req).await.unwrap();
-        let status = res.status();
-        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
-        (status, String::from_utf8_lossy(&bytes).into_owned())
+    let mcp = async |token: &str, body: Value| {
+        let auth = format!("Bearer {token}");
+        raw(&app, "POST", "/mcp", &[("content-type", "application/json"), ("accept", "application/json, text/event-stream"), ("mcp-protocol-version", "2025-06-18"), ("authorization", &auth)], body.to_string()).await
     };
     let hello = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "t", "version": "1" } } });
-    assert_eq!(ask("wrong", hello.clone()).await.0, StatusCode::UNAUTHORIZED);
-    let key = call(&app, "POST", "/keys", &me, json!({ "name": "Meals" })).await.1["key"].as_str().unwrap().to_owned();
-    let (s, body) = ask(&key, hello).await;
+    let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "list_stock", "arguments": { "category": "tins" } } });
+
+    // Without a token, the app is told where to find out how to sign in.
+    let (s, head, _) = mcp("nonsense", hello.clone()).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let pointer = head[header::WWW_AUTHENTICATE].to_str().unwrap();
+    assert!(pointer.contains(r#"resource_metadata="https://stock.example.org/.well-known/oauth-protected-resource/mcp""#), "{pointer}");
+    let (_, _, body) = raw(&app, "GET", "/.well-known/oauth-protected-resource/mcp", &[], String::new()).await;
+    let resource: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!((resource["resource"].clone(), resource["authorization_servers"][0].clone()), (json!("https://stock.example.org/mcp"), json!("https://stock.example.org")));
+    let (_, _, body) = raw(&app, "GET", "/.well-known/oauth-authorization-server", &[], String::new()).await;
+    let meta: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!((meta["code_challenge_methods_supported"].clone(), meta["token_endpoint"].clone()), (json!(["S256"]), json!("https://stock.example.org/oauth/token")));
+
+    // It registers itself. Only https, or http back to the same computer.
+    let (s, _, _) = raw(&app, "POST", "/oauth/register", &[("content-type", "application/json")], json!({ "redirect_uris": ["http://evil.example/cb"] }).to_string()).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _, body) = raw(&app, "POST", "/oauth/register", &[("content-type", "application/json")], json!({ "client_name": "Claude", "redirect_uris": ["https://claude.ai/api/mcp/auth_callback"] }).to_string()).await;
+    assert_eq!(s, StatusCode::CREATED, "{body}");
+    let client = serde_json::from_str::<Value>(&body).unwrap()["client_id"].as_str().unwrap().to_owned();
+
+    // A person in the household sees who is asking, and allows it.
+    let verifier = "a-long-random-verifier-that-is-at-least-43-characters";
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    let ask = |redirect: &str| {
+        format!("?response_type=code&client_id={client}&redirect_uri={redirect}&code_challenge={challenge}&code_challenge_method=S256&state=xyz&resource=https%3A%2F%2Fstock.example.org%2Fmcp")
+    };
+    let good = ask("https%3A%2F%2Fclaude.ai%2Fapi%2Fmcp%2Fauth_callback");
+    let (s, head, _) = raw(&app, "GET", &format!("/oauth/authorize{good}"), &[], String::new()).await;
+    assert!(s.is_redirection() && head[header::LOCATION].to_str().unwrap().starts_with("/connect?"), "{s}");
+    let call_q = async |method: &str, path: String, body: Value| {
+        raw(&app, method, &path, &[("content-type", "application/json"), ("cookie", &me)], body.to_string()).await
+    };
+    let (s, _, body) = call_q("GET", format!("/api/oauth/request{good}"), json!(null)).await;
     assert_eq!(s, StatusCode::OK, "{body}");
-    assert!(body.contains("storehouse"), "{body}");
-    let list = |args: Value| json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "list_stock", "arguments": args } });
-    let (_, body) = ask(&key, list(json!({ "category": "tins" }))).await;
+    assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), json!({ "client_name": "Claude", "redirect_host": "claude.ai" }));
+    let (s, _, _) = call_q("GET", format!("/api/oauth/request{}", ask("https%3A%2F%2Fevil.example%2Fcb")), json!(null)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "an address it didn't register");
+    let approve = async || {
+        let (_, _, body) = call_q("POST", format!("/api/oauth/approve{good}"), json!({ "allow": true })).await;
+        let back = serde_json::from_str::<Value>(&body).unwrap()["redirect"].as_str().unwrap().to_owned();
+        assert!(back.starts_with("https://claude.ai/api/mcp/auth_callback?"), "{back}");
+        let q = crate::oauth::query_of(&back);
+        assert_eq!((q["state"].as_str(), q["iss"].as_str()), ("xyz", "https://stock.example.org"));
+        q["code"].clone()
+    };
+    let (_, _, body) = call_q("POST", format!("/api/oauth/approve{good}"), json!({ "allow": false })).await;
+    assert!(body.contains("error=access_denied"), "{body}");
+
+    // The code becomes tokens only with the matching verifier, and only once.
+    let exchange = async |form: String| {
+        let (s, _, body) = raw(&app, "POST", "/oauth/token", &[("content-type", "application/x-www-form-urlencoded")], form).await;
+        (s, serde_json::from_str::<Value>(&body).unwrap())
+    };
+    let code = approve().await;
+    let by_code = |code: &str, verifier: &str| format!("grant_type=authorization_code&code={code}&client_id={client}&redirect_uri=https%3A%2F%2Fclaude.ai%2Fapi%2Fmcp%2Fauth_callback&code_verifier={verifier}");
+    let (s, v) = exchange(by_code(&code, "the-wrong-verifier-the-wrong-verifier-the-wrong")).await;
+    assert_eq!((s, v["error"].clone()), (StatusCode::BAD_REQUEST, json!("invalid_grant")));
+    assert_eq!(exchange(by_code(&code, verifier)).await.1["error"], "invalid_grant", "a code works once, even after a wrong try");
+    let code = approve().await;
+    let (s, tokens) = exchange(by_code(&code, verifier)).await;
+    assert_eq!(s, StatusCode::OK, "{tokens}");
+    let access = tokens["access_token"].as_str().unwrap().to_owned();
+    let (s, _, body) = mcp(&access, hello.clone()).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    // Claude shows the connector's icon only from a small inline PNG.
+    assert!(body.contains(r#""title":"Storehouse""#) && body.contains("data:image/png;base64,iVBOR"), "{body}");
+    let (_, _, body) = mcp(&access, list.clone()).await;
     assert!(body.contains("Beans") && body.contains("2027-03-14"), "{body}");
-    let (_, body) = ask(&key, list(json!({ "search": "jam" }))).await;
-    assert!(!body.contains("Beans"), "{body}");
-    let id = call(&app, "GET", "/keys", &me, json!({})).await.1[0]["id"].as_str().unwrap().to_owned();
-    call(&app, "DELETE", &format!("/keys/{id}"), &me, json!({})).await;
-    assert_eq!(ask(&key, list(json!({}))).await.0, StatusCode::UNAUTHORIZED);
+
+    // Refresh tokens change every time. Using an old one again ends the connection.
+    let refresh = |t: &str| format!("grant_type=refresh_token&refresh_token={t}&client_id={client}");
+    let first = tokens["refresh_token"].as_str().unwrap().to_owned();
+    let (s, next) = exchange(refresh(&first)).await;
+    assert_eq!(s, StatusCode::OK, "{next}");
+    let access2 = next["access_token"].as_str().unwrap().to_owned();
+    assert_eq!(mcp(&access2, list.clone()).await.0, StatusCode::OK);
+    assert_eq!(exchange(refresh(&first)).await.1["error"], "invalid_grant");
+    assert_eq!(mcp(&access2, list.clone()).await.0, StatusCode::UNAUTHORIZED, "reuse cut it off");
+
+    // Connected apps are listed, and disconnecting stops them.
+    let code = approve().await;
+    let access3 = exchange(by_code(&code, verifier)).await.1["access_token"].as_str().unwrap().to_owned();
+    let (_, listed, _) = call(&app, "GET", "/connections", &me, json!(null)).await;
+    assert_eq!((listed[0]["name"].clone(), listed[0]["host"].clone(), listed.as_array().unwrap().len()), (json!("Claude"), json!("claude.ai"), 1));
+    let id = listed[0]["id"].as_str().unwrap().to_owned();
+    call(&app, "DELETE", &format!("/connections/{id}"), &me, json!(null)).await;
+    assert_eq!(mcp(&access3, list).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn other_discovery_addresses_are_not_the_app() {
+    // Clients probe these. The app's page with a 200 would look like broken settings.
+    let app = app().await;
+    for path in ["/.well-known/openid-configuration", "/.well-known/oauth-protected-resource/other"] {
+        let res = router(app.clone()).oneshot(Request::builder().uri(path).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND, "{path}");
+    }
 }

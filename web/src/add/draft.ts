@@ -78,15 +78,6 @@ export function stickerFor(date: string | null, setting: StickerSetting | undefi
   return c.status === 'ok' ? { sticker: c.sticker } : { sticker: null, why: c.status };
 }
 
-/** Stock already wearing this colour, but for different dates. */
-export async function clashes(s: Sticker, except?: string): Promise<Batch[]> {
-  const all = await db.batches.filter((b) => b.qty > 0 && b.id !== except && !!b.sticker).toArray();
-  return all.filter((b) => {
-    const o = stickerOf(b)!;
-    return o.bg === s.bg && (o.start !== s.start || o.end !== s.end);
-  });
-}
-
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 export async function save(d: Draft, setting: StickerSetting | undefined) {

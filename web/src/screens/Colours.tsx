@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
-import { getDraft } from '../add/draft';
 import { addMonths, period, today } from '../dates';
 import { commit, uuid, type StickerSetting } from '../db';
 import { stickerProblem, stickerWindows, type Colour, type StickerConfig } from '../rules';
@@ -81,11 +80,7 @@ function Editor({ id: asked, setting }: { id: string; setting: StickerSetting })
   const problem = stickerProblem(config);
   const shown = problem ? undefined : stickerWindows(config, today()).find((w) => w.id === id);
   const before = config.colours.slice(0, at).reduce((n, c) => n + c.months, 0);
-  // A half-finished pack scan goes back to where it was.
-  const leave = () => {
-    const d = getDraft();
-    go(d && !d.saved && d.expiry ? '/add/reuse' : '/settings/stickers');
-  };
+  const leave = () => go('/settings/stickers');
   async function save(next = config) {
     // Existing entries keep the colour already on them, so only the setting changes.
     await commit({ kind: 'setting', key: 'stickers', value: { ...setting, config: next } });

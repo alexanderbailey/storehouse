@@ -11,6 +11,11 @@ struct Files;
 
 pub async fn serve(uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
+    // Clients such as Claude look here for OAuth settings. There are none (connected apps use a key),
+    // so say so plainly instead of answering with the app's page.
+    if path.starts_with(".well-known/") {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     let (name, file) = match Files::get(path) {
         Some(f) if !path.is_empty() => (path, f),
         // Files with an extension are real files. Anything else is a screen in the app.

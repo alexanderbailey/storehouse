@@ -5,7 +5,7 @@ import { CATEGORIES } from '../add/Add';
 import { keepPhoto, stickerFor } from '../add/draft';
 import { fromFile, PhotoFile } from '../camera';
 import { daysUntil, full, period, relative } from '../dates';
-import { commit, db, stickerOf, type StickerSetting, type What } from '../db';
+import { commit, db, stickerOf, uuid, type StickerSetting, type What } from '../db';
 import { Icon, nameOf, Opt, Photo, Top, useItems, useStickers, type Item as Entry } from '../ui';
 
 function useItem() {
@@ -85,9 +85,15 @@ export function Item() {
             <span style={{ fontSize: 20, fontWeight: 600, textAlign: 'right' }}>{period(s.start, s.end)}</span>
           </div>
         )}
+        {stickers.on && !s && item.qty > 0 && <NeedsSticker item={item} stickers={stickers} />}
         <div className="card item">
           <Icon name="pin" />
-          <b style={{ fontSize: 20, fontWeight: 600 }}>{item.location}</b>
+          <b style={{ fontSize: 20, fontWeight: 600, flex: 1, minWidth: 0 }}>{item.location}</b>
+          {item.qty > 0 && (
+            <button type="button" className="b b3 slim" onClick={() => go(`/item/${item.id}/move`)}>
+              Move
+            </button>
+          )}
         </div>
       </div>
       {undo && (
@@ -113,6 +119,142 @@ export function Item() {
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * Something saved without a sticker (its date was past the last colour, or stickers were off)
+ * that one of the colours now covers. Stickers already on the shelf are never changed for you.
+ */
+function NeedsSticker({ item, stickers }: { item: Entry; stickers: StickerSetting }) {
+  const due = item.date_state === 'set' ? stickerFor(item.expiry, stickers).sticker : null;
+  if (!due) return null;
+  const colour = due.name.toLowerCase();
+  return (
+    <div className="cond stcard stack" style={{ background: due.bg, color: due.ink, gap: 10 }} role="status">
+      <div className="between">
+        <b style={{ fontSize: 27 }}>
+          Needs {/^[aeiou]/.test(colour) ? 'an' : 'a'} {colour} sticker
+        </b>
+        <span style={{ fontSize: 20, fontWeight: 600, textAlign: 'right' }}>{period(due.start, due.end)}</span>
+      </div>
+      <button type="button" className="b b1" onClick={() => void commit({ kind: 'batch_edit', target: item.id, fields: { sticker: JSON.stringify(due) } })}>
+        Sticker’s on
+      </button>
+    </div>
+  );
+}
+
+export function MoveItem() {
+  const item = useItem();
+  const items = useItems();
+  if (item === undefined || !items) return <div className="screen" />;
+  return item && item.qty > 0 ? <Move item={item} items={items} /> : <Navigate to="/" replace />;
+}
+
+const sameText = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** Takes some or all of an entry to another place, keeping its date and sticker. */
+function Move({ item, items }: { item: Entry; items: Entry[] }) {
+  const go = useNavigate();
+  // A date still to be read or checked belongs to one entry, so split it only once that's done.
+  const canSplit = item.date_state === 'set' || item.date_state === 'none';
+  const [n, setN] = useState(canSplit ? Math.min(1, item.qty) : item.qty);
+  const [to, setTo] = useState('');
+  const [busy, setBusy] = useState(false);
+  const places = [...new Set(items.map((b) => b.location.trim()))]
+    .filter((l) => l && !sameText(l, item.location))
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const dest = to.trim();
+  const all = n === item.qty;
+  const ready = !!dest && !sameText(dest, item.location) && !busy;
+  const worn = stickerOf(item);
+
+  async function move() {
+    if (!ready) return;
+    setBusy(true);
+    // The same thing with the same date and sticker already there: add to it, as adding stock does.
+    const twin = items.find(
+      (b) =>
+        b.id !== item.id && b.product_id === item.product_id && b.qty > 0 && sameText(b.location, dest) && b.date_state === item.date_state &&
+        b.expiry === item.expiry && (!item.expiry || b.expiry_type === item.expiry_type) && stickerOf(b)?.bg === worn?.bg && stickerOf(b)?.start === worn?.start,
+    );
+    const todo: What[] = [];
+    if (all && !twin) todo.push({ kind: 'batch_edit', target: item.id, fields: { location: dest } });
+    else {
+      todo.push({ kind: 'batch_qty', target: item.id, delta: -n, reason: 'moved' });
+      if (twin) todo.push({ kind: 'batch_qty', target: twin.id, delta: n, reason: 'moved' });
+      else
+        todo.push({
+          kind: 'batch_add',
+          batch: {
+            id: uuid(), product_id: item.product_id, location: dest, qty: n, expiry: item.expiry, expiry_type: item.expiry_type,
+            date_state: item.date_state, date_photo_id: item.date_photo_id, sticker: item.sticker,
+          },
+        });
+    }
+    await commit(...todo);
+    // Everything went onto another entry, so show that one instead of an empty one.
+    if (all && twin) go(`/item/${twin.id}`, { replace: true });
+    else go(-1);
+  }
+
+  const quick = [...new Set([1, 2, 3].filter((k) => k < item.qty).concat(item.qty))];
+  return (
+    <form className="screen" onSubmit={(e) => (e.preventDefault(), void move())}>
+      <Top title={`Move ${nameOf(item.product)}`} icon="cross" backLabel="Cancel" onBack={() => go(-1)} />
+      <div className="scroll pad" style={{ gap: 14 }}>
+        <p className="mut" style={{ fontSize: 19 }}>
+          From {item.location} ({item.qty} there)
+        </p>
+        <h2 style={{ fontSize: 26 }}>How many?</h2>
+        {canSplit ? (
+          <>
+            <div className="step huge">
+              <button type="button" aria-label="One fewer" onClick={() => setN(Math.max(1, n - 1))}>
+                <Icon name="minus" large />
+              </button>
+              <b className="cond" aria-live="polite">
+                {n}
+              </b>
+              <button type="button" aria-label="One more" onClick={() => setN(Math.min(item.qty, n + 1))}>
+                <Icon name="plus" large />
+              </button>
+            </div>
+            {item.qty > 1 && (
+              <div className="g4">
+                {quick.map((k) => (
+                  <Opt key={k} className="mid" on={n === k} onClick={() => setN(k)}>
+                    <span style={{ fontSize: 20 }}>{k === item.qty ? `All ${k}` : k}</span>
+                  </Opt>
+                ))}
+              </div>
+            )}
+          </>
+        ) : (
+          <p style={{ fontSize: 19 }}>All {item.qty}. Check the date first if you want to move only some.</p>
+        )}
+        <h2 style={{ fontSize: 26, marginTop: 10 }}>Where to?</h2>
+        {places.length > 0 && (
+          <div className="g2">
+            {places.map((p) => (
+              <Opt key={p} on={sameText(dest, p)} onClick={() => setTo(p)}>
+                {p}
+              </Opt>
+            ))}
+          </div>
+        )}
+        <label className="fld">
+          {places.length ? 'Or somewhere new' : 'Name the place'}
+          <input type="text" maxLength={60} value={places.some((p) => sameText(p, dest)) ? '' : to} onChange={(e) => setTo(e.target.value)} placeholder="Such as Garage rack A" autoCapitalize="sentences" />
+        </label>
+      </div>
+      <div className="foot">
+        <button type="submit" className="b b1 xl" disabled={!ready}>
+          {dest && !sameText(dest, item.location) ? `Move ${n} to ${dest}` : 'Say where it’s going'}
+        </button>
+      </div>
+    </form>
   );
 }
 

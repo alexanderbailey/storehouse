@@ -5,6 +5,7 @@ mod config;
 mod error;
 mod lookup;
 mod mcp;
+mod oauth;
 mod photos;
 mod sync;
 #[cfg(test)]
@@ -76,18 +77,26 @@ pub fn router(app: App) -> Router {
         .route("/photos/{id}", put(photos::upload).get(photos::download))
         .route("/photos/{id}/read", post(photos::read))
         .route("/push", post(alerts::subscribe).delete(alerts::unsubscribe))
-        .route("/keys", get(mcp::list_keys).post(mcp::add_key))
-        .route("/keys/{id}", delete(mcp::remove_key))
+        .route("/oauth/request", get(oauth::request))
+        .route("/oauth/approve", post(oauth::approve))
+        .route("/connections", get(oauth::connections))
+        .route("/connections/{id}", delete(oauth::disconnect))
         .fallback(|| async { error::Error::NotFound })
         .layer(DefaultBodyLimit::max(photos::MAX_BYTES))
         .layer(SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-store")));
     let head = |k: &'static str, v: &'static str| {
         SetResponseHeaderLayer::overriding(header::HeaderName::from_static(k), HeaderValue::from_static(v))
     };
-    let mcp = Router::new().fallback_service(mcp::service(app.clone())).layer(axum::middleware::from_fn_with_state(app.clone(), mcp::check_key));
+    let mcp = Router::new().fallback_service(mcp::service(app.clone())).layer(axum::middleware::from_fn_with_state(app.clone(), oauth::check_token));
     Router::new()
         .nest("/api", api)
         .nest("/mcp", mcp)
+        .route("/.well-known/oauth-protected-resource", get(oauth::resource_metadata))
+        .route("/.well-known/oauth-protected-resource/mcp", get(oauth::resource_metadata))
+        .route("/.well-known/oauth-authorization-server", get(oauth::server_metadata))
+        .route("/oauth/authorize", get(oauth::authorize))
+        .route("/oauth/register", post(oauth::register))
+        .route("/oauth/token", post(oauth::token))
         .fallback(web::serve)
         .layer(head("x-content-type-options", "nosniff"))
         .layer(head("referrer-policy", "no-referrer"))

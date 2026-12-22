@@ -30,7 +30,7 @@ export type Batch = {
   last_by: string;
   last_at: number;
 };
-export type Reason = 'added' | 'used' | 'thrown' | 'removed' | 'corrected' | 'undone';
+export type Reason = 'added' | 'used' | 'thrown' | 'removed' | 'corrected' | 'undone' | 'moved';
 export type NewBatch = Omit<Batch, 'date_reading' | 'created_at' | 'last_reason' | 'last_by' | 'last_at'>;
 
 export type What =

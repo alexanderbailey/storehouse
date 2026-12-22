@@ -4,10 +4,10 @@ import { Navigate, Route, Routes, useNavigate, useParams } from 'react-router';
 import { api, ApiError, isOffline, sendPhoto, useOffline } from '../api';
 import { readFrom, watch } from '../barcode';
 import { Corners, fromFile, PhotoFile, snap, Torch, useCamera, View } from '../camera';
-import { addDays, addMonths, dayMonth, full, locale, period, relative, toDate, today } from '../dates';
-import { db, type Reading, type StickerSetting } from '../db';
-import { Icon, nameOf, Opt, Photo, Top, useItems, useMe, useStickers, type Item } from '../ui';
-import { addedCount, afterReading, clashes, draftFromBatch, fromProduct, getDraft, keepPhoto, patch, resetCount, save, start, stickerFor, useDraft, type Draft } from './draft';
+import { addDays, addMonths, full, locale, period, relative, toDate, today } from '../dates';
+import { db, type Reading } from '../db';
+import { Icon, Opt, Photo, Top, useItems, useMe, useStickers, type Item } from '../ui';
+import { addedCount, afterReading, draftFromBatch, fromProduct, getDraft, keepPhoto, patch, resetCount, save, start, stickerFor, useDraft, type Draft } from './draft';
 
 export const CATEGORIES = ['Tins', 'Dry goods', 'Drinks', 'Spreads', 'Chilled', 'Supplies'];
 
@@ -60,7 +60,6 @@ function Steps() {
           <Route path="expiry" element={<Expiry d={d} />} />
           <Route path="photo-saved" element={<PhotoSaved d={d} />} />
           <Route path="confirm" element={<Confirm key={d.datePhotoId} d={d} />} />
-          <Route path="reuse" element={<Reuse d={d} />} />
           <Route path="quantity" element={<Quantity d={d} />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </>
@@ -115,7 +114,7 @@ function Scan() {
   const n = addedCount();
   return (
     <div className="screen cam">
-      <Top title="Scan the barcode" icon="cross" backLabel="Stop adding" onBack={() => go('/')}>
+      <Top title="Scan the barcode" icon="cross" backLabel="Stop adding" onBack={() => go('/', { replace: true })}>
         <Torch cam={cam} />
       </Top>
       <View
@@ -164,7 +163,7 @@ function Found({ d }: { d: Draft }) {
   };
   return (
     <div className="screen">
-      <Top title="Found it" backLabel="Back to scan" onBack={() => go('/add/scan')} />
+      <Top title="Found it" backLabel="Back to scan" onBack={() => go(-1)} />
       <div className="scroll pad">
         <div className="pop">
           <Photo id={d.photoId} alt={d.photoId ? 'Product photo' : ''} className="shot" height={d.photoId ? 320 : 200} />
@@ -264,7 +263,7 @@ function Label({ d }: { d: Draft }) {
   });
   return (
     <div className="screen cam">
-      <Top title={d.barcode && !d.productId && !d.message ? 'We don’t know this one yet' : 'Photograph the label'} backLabel="Back to scan" onBack={() => go('/add/scan')} />
+      <Top title={d.barcode && !d.productId && !d.message ? 'We don’t know this one yet' : 'Photograph the label'} backLabel="Back to scan" onBack={() => go(-1)} />
       <p style={{ padding: '0 20px 16px', fontSize: 19 }}>
         {d.source !== 'photo' && d.message ? `${d.message} ` : ''}
         {me?.ai ? 'Photograph the front label and we’ll fill in the details.' : 'Photograph the front label so it’s easy to spot.'}
@@ -379,7 +378,7 @@ function PhotoSaved({ d }: { d: Draft }) {
   const go = useNavigate();
   return (
     <div className="screen">
-      <Top title="Date photo saved" backLabel="Back to camera" onBack={() => go('/add/expiry')} />
+      <Top title="Date photo saved" backLabel="Back to camera" onBack={() => go(-1)} />
       <div className="scroll pad">
         <Photo id={d.datePhotoId} alt="Your photo of the date" className="shot" height={220} />
         <div className="item" style={{ alignItems: 'flex-start' }}>
@@ -408,15 +407,14 @@ function Confirm({ d }: { d: Draft }) {
   const go = useNavigate();
   const stickers = useStickers();
   const [editing, setEditing] = useState(d.byHand);
-  const back = () => (d.batchId ? go('/') : go('/add/expiry'));
+  // Back always retraces the way here, so it can't loop with screens that also go back.
+  const back = () => (d.batchId ? go('/', { replace: true }) : go(-1));
   const hand = () => {
     patch({ ...afterReading(null, d.type), reading: d.reading });
     setEditing(true);
   };
   async function finish(expiry: string | null) {
     patch({ expiry, dateWaiting: false });
-    const s = stickerFor(expiry, stickers).sticker;
-    if (s && (await clashes(s, d.batchId)).length) return go('/add/reuse');
     await next(go, stickers);
   }
   const photo = d.datePhotoId && <Photo id={d.datePhotoId} alt="Your photo of the date" className="shot" height={150} />;
@@ -526,75 +524,6 @@ export function DateEditor({ date, onChange }: { date: string; onChange: (d: str
       </label>
     </div>
   );
-}
-
-function Reuse({ d }: { d: Draft }) {
-  const stickers = useStickers();
-  return stickers ? <ReuseWarning d={d} stickers={stickers} /> : <div className="screen" />;
-}
-function ReuseWarning({ d, stickers }: { d: Draft; stickers: StickerSetting }) {
-  const go = useNavigate();
-  const me = useMe();
-  const { sticker } = stickerFor(d.expiry, stickers);
-  const old = useLiveQuery(
-    async () => (sticker ? Promise.all((await clashes(sticker, d.batchId)).map(async (b) => ({ ...b, product: (await db.products.get(b.product_id))! }))) : []),
-    [sticker?.bg, sticker?.start, d.batchId],
-  );
-  if (!old) return <div className="screen" />;
-  // The colour was changed, or the old stock has gone, so there's nothing left to warn about.
-  if (!sticker || !old.length) return <Resolved onDone={() => void next(go, stickers)} />;
-  const worn = JSON.parse(old[0]!.sticker!) as typeof sticker;
-  const paint = { borderRadius: 10, padding: 14, background: sticker.bg, color: sticker.ink };
-  return (
-    <div className="screen">
-      <Top title="Check your shelves" backLabel="Back to date" onBack={() => go('/add/confirm')} />
-      <div className="scroll pad">
-        <h1>
-          {sticker.name} is still on {old.length === 1 ? 'an older item' : `${old.length} older items`}
-        </h1>
-        <div className="g2 cond">
-          {[['On the shelf now', worn], ['This item', sticker]].map(([label, s]) => (
-            <div key={label as string} style={paint}>
-              <span style={{ fontSize: 17, fontWeight: 600 }}>{label as string}</span>
-              <b style={{ display: 'block', fontSize: 21 }}>{period((s as typeof sticker).start, (s as typeof sticker).end)}</b>
-            </div>
-          ))}
-        </div>
-        <p style={{ fontSize: 19 }}>If both stay on the shelf, you won’t be able to tell old from new. Use up or re-label these first.</p>
-        <div className="list" style={{ borderRadius: 10, border: '1px solid var(--line)', overflow: 'hidden' }}>
-          {old.map((b) => (
-            <div key={b.id} className="row" style={{ gridTemplateColumns: '44px 1fr auto', padding: '8px 12px', minHeight: 60 }}>
-              <Photo id={b.product.photo_id} className="shot" height={44} />
-              <span className="nm">
-                {nameOf(b.product)}
-                <span className="meta">{b.location}</span>
-              </span>
-              <b className="cond">{b.expiry && dayMonth(b.expiry)}</b>
-            </div>
-          ))}
-        </div>
-      </div>
-      <div className="foot">
-        <button type="button" className="b b1" onClick={() => void next(go, stickers)}>
-          Use {sticker.name.toLowerCase()} anyway
-        </button>
-        {me?.user.role === 'owner' && (
-          <button type="button" className="b b2" onClick={() => go(`/settings/stickers/${sticker.id}`)}>
-            Choose another colour
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-function Resolved({ onDone }: { onDone: () => void }) {
-  const once = useRef(false);
-  useEffect(() => {
-    if (once.current) return;
-    once.current = true;
-    onDone();
-  });
-  return <div className="screen" />;
 }
 
 /** When someone last put this item in this place. */

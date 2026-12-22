@@ -48,6 +48,8 @@ enum Reason {
     Removed,
     Corrected,
     Undone,
+    /// Some or all of an entry went to another place.
+    Moved,
 }
 impl Reason {
     fn name(self) -> &'static str {
@@ -58,6 +60,7 @@ impl Reason {
             Reason::Removed => "removed",
             Reason::Corrected => "corrected",
             Reason::Undone => "undone",
+            Reason::Moved => "moved",
         }
     }
 }

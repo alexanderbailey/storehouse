@@ -167,7 +167,7 @@ export function Settings() {
                   type="button"
                   className="link"
                   aria-label={`Remove ${m.name}`}
-                  onClick={() => confirm(`Remove ${m.name || 'this person'} from the household? They’ll be signed out.`) && void attempt(() => api('DELETE', `/members/${m.id}`).then(refreshMe))}
+                  onClick={() => confirm(`Remove ${m.name || 'this person'} from the household? They’ll be signed out, and any invite links you’ve sent will stop working.`) && void attempt(() => api('DELETE', `/members/${m.id}`).then(refreshMe))}
                 >
                   Remove
                 </button>

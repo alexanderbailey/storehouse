@@ -80,6 +80,7 @@ async fn only_invited_people_get_in() {
     assert_eq!(call(&app, "DELETE", &format!("/members/{id}"), &member, json!({})).await.0, StatusCode::FORBIDDEN);
     assert_eq!(call(&app, "DELETE", &format!("/members/{id}"), &owner, json!({})).await.0, StatusCode::OK);
     assert_eq!(call(&app, "GET", "/me", &member, json!({})).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(sign_in(&app, "b@example.com", Some(&invite)).await.0, StatusCode::BAD_REQUEST, "the old link can't bring them back");
 }
 
 #[tokio::test]

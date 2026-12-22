@@ -1,6 +1,8 @@
 //! Thin WebAssembly wrapper. The phone writes JSON into memory from `alloc`,
 //! calls `call`, then reads and `free`s the JSON it returns.
 
+#![cfg(target_arch = "wasm32")]
+
 #[unsafe(no_mangle)]
 pub extern "C" fn alloc(len: usize) -> *mut u8 {
     Box::into_raw(vec![0u8; len].into_boxed_slice()) as *mut u8

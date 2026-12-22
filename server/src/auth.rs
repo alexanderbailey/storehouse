@@ -246,7 +246,11 @@ pub async fn remove_member(State(app): State<App>, user: User, Path(id): Path<St
     if id == user.id {
         return Err(Error::Bad("You can't remove yourself"));
     }
-    sqlx::query("DELETE FROM users WHERE id = ?").bind(id).execute(&app.db).await?;
+    let mut tx = app.db.begin().await?;
+    sqlx::query("DELETE FROM users WHERE id = ?").bind(id).execute(&mut *tx).await?;
+    // Otherwise they could come straight back with the link they joined by.
+    sqlx::query("DELETE FROM invites").execute(&mut *tx).await?;
+    tx.commit().await?;
     Ok(Json(json!({ "ok": true })))
 }
 

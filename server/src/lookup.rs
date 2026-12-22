@@ -46,8 +46,7 @@ pub async fn find(app: &App, barcode: &str) -> Result<Option<Value>> {
     let p = &v["product"];
     let text = |k: &str| p[k].as_str().map(str::trim).filter(|s| !s.is_empty());
     let Some(name) = text("product_name_en").or(text("product_name")) else { return Ok(None) };
-    let brand = text("brands").and_then(|b| b.split(',').next()).map(str::trim).unwrap_or_default();
-    let name = if brand.is_empty() || name.to_lowercase().contains(&brand.to_lowercase()) { name.to_owned() } else { format!("{brand} {name}") };
+    let name = full_name(name, text("brands").unwrap_or_default());
     let tags: Vec<&str> = p["categories_tags"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     let photo = match text("image_front_url") {
         Some(url) => fetch_photo(app, url).await,
@@ -108,6 +107,21 @@ fn category(tags: &[&str]) -> &'static str {
     }
 }
 
+/// Puts the brand in front, unless it's already there or is really a company's legal name.
+fn full_name(name: &str, brands: &str) -> String {
+    const COMPANY: [&str; 9] = ["ltd", "limited", "plc", "inc", "llc", "gmbh", "sa", "as", "co"];
+    let brands: Vec<&str> = brands.split(',').map(str::trim).filter(|b| !b.is_empty()).collect();
+    let lower = name.to_lowercase();
+    if brands.iter().any(|b| lower.contains(&b.to_lowercase())) {
+        return name.to_owned();
+    }
+    let company = |b: &str| b.to_lowercase().split_whitespace().any(|w| COMPANY.contains(&w.trim_matches('.')));
+    match brands.into_iter().find(|b| !company(b)) {
+        Some(b) => format!("{b} {name}"),
+        None => name.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -116,5 +130,13 @@ mod tests {
         assert_eq!(super::tidy_size("4x400g"), "4x400 g");
         assert_eq!(super::category(&["en:canned-foods", "en:legumes"]), "Tins");
         assert_eq!(super::category(&["en:unheard-of"]), "");
+    }
+
+    #[test]
+    fn brands_go_in_front_when_they_help() {
+        assert_eq!(full_name("Baked beans", "Heinz"), "Heinz Baked beans");
+        assert_eq!(full_name("Nutella", "Ferrero, Nutella"), "Nutella");
+        assert_eq!(full_name("Beanz in a rich tomato sauce", "H J Heinz Foods UK Ltd"), "Beanz in a rich tomato sauce");
+        assert_eq!(full_name("Beans", ""), "Beans");
     }
 }

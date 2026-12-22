@@ -14,7 +14,7 @@ RUN cd web && npm run rules && npm run build
 RUN cargo build --release --locked -p storehouse
 
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 RUN useradd --uid 1000 app && mkdir /data && chown app /data
 COPY --from=build /src/target/release/storehouse /usr/local/bin/storehouse
 USER app

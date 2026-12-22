@@ -36,7 +36,7 @@ export type NewBatch = Omit<Batch, 'date_reading' | 'created_at' | 'last_reason'
 export type What =
   | { kind: 'product_add'; product: Product }
   | { kind: 'product_edit'; target: string; fields: Partial<Omit<Product, 'id'>> }
-  | { kind: 'batch_add'; batch: NewBatch }
+  | { kind: 'batch_add'; batch: NewBatch; reason?: 'moved' }
   | { kind: 'batch_qty'; target: string; delta: number; reason: Reason }
   | { kind: 'batch_edit'; target: string; fields: Partial<Omit<NewBatch, 'id' | 'qty'>> }
   | { kind: 'setting'; key: string; value: unknown };
@@ -76,7 +76,7 @@ async function applyLocal(c: Change) {
     case 'product_edit':
       return db.products.update(c.target, c.fields);
     case 'batch_add':
-      return db.batches.put({ ...c.batch, date_reading: null, created_at: c.at, last_reason: 'added', last_by: by, last_at: c.at });
+      return db.batches.put({ ...c.batch, date_reading: null, created_at: c.at, last_reason: c.reason ?? 'added', last_by: by, last_at: c.at });
     case 'batch_edit':
       return db.batches.update(c.target, c.fields);
     case 'batch_qty':

@@ -33,7 +33,12 @@ struct Change {
 enum What {
     ProductAdd { product: Product },
     ProductEdit { target: String, fields: BTreeMap<String, Value> },
-    BatchAdd { batch: Batch },
+    BatchAdd {
+        batch: Batch,
+        /// `moved` when it's part of an entry taken somewhere else, so it isn't counted as new stock.
+        #[serde(default)]
+        reason: Option<Reason>,
+    },
     BatchQty { target: String, delta: i64, reason: Reason },
     BatchEdit { target: String, fields: BTreeMap<String, Value> },
     Setting { key: String, value: Value },
@@ -176,7 +181,12 @@ async fn apply(c: &mut SqliteConnection, user: &User, change: Change, rev: i64) 
                 .await?;
             Ok(Ok(()))
         }
-        What::BatchAdd { batch: b } => {
+        What::BatchAdd { batch: b, reason } => {
+            let reason = match reason {
+                None | Some(Reason::Added) => Reason::Added,
+                Some(Reason::Moved) => Reason::Moved,
+                Some(_) => return Ok(Err("bad reason".into())),
+            };
             if b.qty < 1 || b.qty > 100_000 {
                 return Ok(Err("bad quantity".into()));
             }
@@ -193,7 +203,7 @@ async fn apply(c: &mut SqliteConnection, user: &User, change: Change, rev: i64) 
             }
             sqlx::query(
                 "INSERT OR IGNORE INTO batches (id, product_id, location, qty, expiry, expiry_type, date_state, date_photo_id, sticker, created_at, last_reason, last_by, last_at, rev)
-                 VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, 'added', ?, ?, ?)",
+                 VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(&b.id)
             .bind(b.product_id)
@@ -204,12 +214,13 @@ async fn apply(c: &mut SqliteConnection, user: &User, change: Change, rev: i64) 
             .bind(b.date_photo_id)
             .bind(b.sticker)
             .bind(at)
+            .bind(reason.name())
             .bind(&user.name)
             .bind(at)
             .bind(rev)
             .execute(&mut *c)
             .await?;
-            adjust(c, user, &change.id, &b.id, b.qty, Reason::Added, at, rev).await
+            adjust(c, user, &change.id, &b.id, b.qty, reason, at, rev).await
         }
         What::BatchQty { target, delta, reason } => {
             if delta.abs() > 100_000 {

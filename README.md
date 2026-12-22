@@ -36,7 +36,17 @@ Label and date photos are sent to the AI service you choose. Barcodes are looked
 
 ## Connecting another app
 
-The owner can make a key in Settings, Connected apps. The other app connects to `https://your-address/mcp` with that key as a bearer token, and gets one read-only tool, `list_stock`.
+Add a connector in the other app (Claude, ChatGPT or anything else that speaks MCP) with the address `https://your-address/mcp`. It sends you to Storehouse to sign in and allow it (OAuth), and you can disconnect it in Settings, Connected apps. It can look but not change anything:
+
+| Tool | What it gives |
+| --- | --- |
+| `list_stock` | What's in, soonest expiry first, by name, barcode, category, place or days left |
+| `item_photo` | The photo of an entry, or of its date, as a picture the app can see |
+| `history` | What was added, used or thrown away lately, with totals for each item |
+| `places` | Where things are kept and how much is in each |
+| `stickers` | The sticker colours and the dates they stand for now |
+
+Photos are sent as 640px copies, made once when each photo is saved.
 
 ## Working on it
 

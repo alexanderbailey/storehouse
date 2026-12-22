@@ -42,7 +42,7 @@ pub fn now() -> i64 {
 }
 
 pub async fn build(cfg: Config) -> anyhow::Result<App> {
-    std::fs::create_dir_all(cfg.data_dir.join("photos"))?;
+    std::fs::create_dir_all(cfg.data_dir.join("photos").join("thumbs"))?;
     let opts = SqliteConnectOptions::new()
         .filename(cfg.data_dir.join("storehouse.db"))
         .create_if_missing(true)
@@ -127,6 +127,7 @@ async fn main() -> anyhow::Result<()> {
     let port = cfg.port;
     let app = build(cfg).await?;
     tokio::spawn(worker::run(app.clone()));
+    tokio::spawn(photos::backfill(app.clone()));
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
     tracing::info!("Storehouse is running on port {port}");
     axum::serve(listener, router(app)).with_graceful_shutdown(shutdown()).await?;

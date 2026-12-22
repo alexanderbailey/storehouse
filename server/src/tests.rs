@@ -126,15 +126,18 @@ async fn moving_some_to_another_place() {
     // Two of the six go to the larder, as one sync: off the old entry, onto a new one.
     let moved = sync(&app, &me, 0, vec![
         change("m1", t, json!({ "kind": "batch_qty", "target": "b1", "delta": -2, "reason": "moved" })),
-        change("m2", t, json!({ "kind": "batch_add", "batch": { "id": "b2", "product_id": "p1", "location": "Larder", "qty": 2, "expiry": "2027-03-14", "expiry_type": "best_before", "date_state": "set", "date_photo_id": null, "sticker": null } })),
+        change("m2", t, json!({ "kind": "batch_add", "reason": "moved", "batch": { "id": "b2", "product_id": "p1", "location": "Larder", "qty": 2, "expiry": "2027-03-14", "expiry_type": "best_before", "date_state": "set", "date_photo_id": null, "sticker": null } })),
     ])
     .await;
     assert_eq!(moved["rejected"], json!([]));
     let by_id = |id: &str| moved["batches"].as_array().unwrap().iter().find(|b| b["id"] == id).unwrap().clone();
     assert_eq!((by_id("b1")["qty"].clone(), by_id("b1")["last_reason"].clone(), by_id("b1")["location"].clone()), (json!(4), json!("moved"), json!("Garage")));
     assert_eq!((by_id("b2")["qty"].clone(), by_id("b2")["location"].clone()), (json!(2), json!("Larder")));
-    let logged: (i64, String) = sqlx::query_as("SELECT delta, reason FROM stock_events WHERE id = 'm1'").fetch_one(&app.db).await.unwrap();
-    assert_eq!(logged, (-2, "moved".into()));
+    let logged: Vec<(i64, String)> = sqlx::query_as("SELECT delta, reason FROM stock_events WHERE id IN ('m1', 'm2') ORDER BY id").fetch_all(&app.db).await.unwrap();
+    assert_eq!(logged, vec![(-2, "moved".into()), (2, "moved".into())], "a move isn't new stock");
+    // Only a move can be given as the reason for new stock.
+    let odd = change("m3", t, json!({ "kind": "batch_add", "reason": "used", "batch": { "id": "b3", "product_id": "p1", "location": "Larder", "qty": 1, "expiry": null, "expiry_type": "best_before", "date_state": "none", "date_photo_id": null, "sticker": null } }));
+    assert_eq!(sync(&app, &me, 0, vec![odd]).await["rejected"].as_array().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -286,6 +289,71 @@ async fn raw(app: &App, method: &str, path: &str, headers: &[(&str, &str)], body
     (status, head, String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// A picture with a see-through stripe down the left.
+fn png(w: u32, h: u32) -> Vec<u8> {
+    let img = image::RgbaImage::from_fn(w, h, |x, _| if x < w / 10 { image::Rgba([0, 0, 0, 0]) } else { image::Rgba([200, 30, 30, 255]) });
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
+#[tokio::test]
+async fn photos_get_a_small_copy_once() {
+    let app = app().await;
+    let id = uuid::Uuid::new_v4().to_string();
+    crate::photos::store(&app, &id, &png(2000, 1000)).await.unwrap();
+    let small = image::load_from_memory(&crate::photos::load_thumb(&app, &id).await.unwrap().expect("a small copy")).unwrap().to_rgb8();
+    assert_eq!(small.dimensions(), (crate::photos::THUMB_EDGE, crate::photos::THUMB_EDGE / 2));
+    assert!(small.get_pixel(5, 100).0.iter().all(|&c| c > 240), "see-through went white, not black");
+    // Ones that are missing are made at start-up; ones that can't be read are just skipped.
+    std::fs::remove_file(app.cfg.data_dir.join("photos/thumbs").join(format!("{id}.jpg"))).unwrap();
+    let broken = uuid::Uuid::new_v4().to_string();
+    crate::photos::store(&app, &broken, &[0xff, 0xd8, 0xff, 0]).await.unwrap();
+    assert!(crate::photos::load_thumb(&app, &broken).await.unwrap().is_none());
+    crate::photos::backfill(app.clone()).await;
+    assert!(crate::photos::load_thumb(&app, &id).await.unwrap().is_some());
+    assert!(crate::photos::load(&app, &broken).await.is_ok(), "the photo itself is still kept");
+}
+
+#[tokio::test]
+async fn other_apps_see_history_places_and_stickers() {
+    let app = app().await;
+    let (_, me) = sign_in(&app, "a@example.com", None).await;
+    let t = now();
+    sync(&app, &me, 0, beans(t)).await;
+    sync(&app, &me, 0, vec![
+        change("u1", t, json!({ "kind": "batch_qty", "target": "b1", "delta": -1, "reason": "used" })),
+        change("u2", t, json!({ "kind": "batch_qty", "target": "b1", "delta": -1, "reason": "thrown" })),
+        change("m1", t, json!({ "kind": "batch_qty", "target": "b1", "delta": -1, "reason": "moved" })),
+        change("m2", t, json!({ "kind": "batch_add", "reason": "moved", "batch": { "id": "b2", "product_id": "p1", "location": "larder ", "qty": 1, "expiry": "2027-03-14", "expiry_type": "best_before", "date_state": "set", "date_photo_id": null, "sticker": null } })),
+        change("m3", t, json!({ "kind": "batch_add", "batch": { "id": "b3", "product_id": "p1", "location": "Larder", "qty": 2, "expiry": null, "expiry_type": "best_before", "date_state": "none", "date_photo_id": null, "sticker": null } })),
+    ])
+    .await;
+
+    let h = crate::mcp::history(&app, Default::default()).await.unwrap();
+    let reasons: Vec<&str> = h["changes"].as_array().unwrap().iter().map(|c| c["reason"].as_str().unwrap()).collect();
+    assert!(!reasons.contains(&"moved") && reasons.iter().filter(|r| **r == "added").count() == 2, "moves aren't new stock: {h}");
+    assert_eq!(h["totals"][0]["change_by_reason"], json!({ "added": 8, "used": -1, "thrown": -1 }), "{h}");
+    let moves = crate::mcp::history(&app, crate::mcp::Since { reason: Some("moved".into()), ..Default::default() }).await.unwrap();
+    assert_eq!(moves["changes"].as_array().unwrap().len(), 2, "{moves}");
+
+    // "Larder" and "larder " are one place.
+    let p = crate::mcp::places(&app).await.unwrap();
+    assert_eq!(p["places"], json!([{ "name": "Garage", "entries": 1, "items": 3 }, { "name": "Larder", "entries": 2, "items": 3 }]), "{p}");
+
+    let barcode = crate::mcp::list(&app, crate::mcp::Filter { barcode: Some("5000157024671".into()), ..Default::default() }).await.unwrap();
+    assert_eq!((barcode["items"].as_array().unwrap().len(), barcode["items"][0]["id"].clone()), (3, json!("b1")), "{barcode}");
+
+    assert_eq!(crate::mcp::stickers(&app, Default::default()).await.unwrap()["on"], false);
+    let config = storehouse_rules::StickerConfig::default_for(chrono::Utc::now().date_naive());
+    sync(&app, &me, 0, vec![change("s1", now(), json!({ "kind": "setting", "key": "stickers", "value": { "on": true, "config": config } }))]).await;
+    // Well inside the colours, wherever in the half-year today is.
+    let soon = (chrono::Utc::now() + chrono::Duration::days(200)).date_naive().to_string();
+    let s = crate::mcp::stickers(&app, crate::mcp::StickerFor { date: Some(soon) }).await.unwrap();
+    assert_eq!(s["colours"].as_array().unwrap().len(), config.colours.len(), "{s}");
+    assert!(s["for_date"]["sticker"].is_string(), "{s}");
+}
+
 #[tokio::test]
 async fn other_apps_connect_by_asking_and_can_read_stock() {
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -367,6 +435,17 @@ async fn other_apps_connect_by_asking_and_can_read_stock() {
     assert!(body.contains(r#""title":"Storehouse""#) && body.contains("data:image/png;base64,iVBOR"), "{body}");
     let (_, _, body) = mcp(&access, list.clone()).await;
     assert!(body.contains("Beans") && body.contains("2027-03-14"), "{body}");
+    // It can see a photo, sent as a picture it can look at.
+    let photo = uuid::Uuid::new_v4().to_string();
+    crate::photos::store(&app, &photo, &png(900, 600)).await.unwrap();
+    sync(&app, &me, 0, vec![change("ph", now(), json!({ "kind": "product_edit", "target": "p1", "fields": { "photo_id": photo } }))]).await;
+    let look = |which: &str| json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "item_photo", "arguments": { "id": "b1", "which": which } } });
+    let (_, _, body) = mcp(&access, look("product")).await;
+    let shown: Value = serde_json::from_str(&body).unwrap();
+    let content = &shown["result"]["content"];
+    assert_eq!((content[0]["text"].clone(), content[1]["type"].clone(), content[1]["mimeType"].clone()), (json!("Beans, kept in Garage"), json!("image"), json!("image/jpeg")), "{body}");
+    let (_, _, body) = mcp(&access, look("date")).await;
+    assert!(body.contains("There's no date photo of Beans") && body.contains(r#""isError":true"#), "{body}");
 
     // Refresh tokens change every time. Using an old one again ends the connection.
     let refresh = |t: &str| format!("grant_type=refresh_token&refresh_token={t}&client_id={client}");

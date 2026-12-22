@@ -2,11 +2,13 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { chromium } from 'playwright';
 
-const big = readFileSync('icons/icon.svg', 'utf8');
+const full = readFileSync('icons/icon.svg', 'utf8');
 const small = readFileSync('public/favicon.svg', 'utf8');
-// Only the version Android crops needs the wide margin, so the others fill more of the tile.
-const full = big.replace('id="mark"', 'transform="translate(256 256) scale(1.14) translate(-256 -252)"');
-const rounded = full.replace('id="tile"', 'rx="112"');
+const FRAME = 'viewBox="117 68 1020 1020"';
+if (!full.includes(FRAME)) throw new Error('icon.svg has a new viewBox, so update the crops here too');
+// Android may cut this one to a circle, so it's zoomed out to keep the barn inside.
+const maskable = full.replace(FRAME, 'viewBox="77 38 1100 1100"');
+const rounded = full.replace('<svg ', '<svg style="border-radius:22%" ');
 
 const browser = await chromium.launch();
 async function draw(svg, size) {
@@ -19,8 +21,8 @@ async function draw(svg, size) {
 const save = async (name, svg, size) => writeFileSync(`public/${name}`, await draw(svg, size));
 await save('icon-192.png', rounded, 192);
 await save('icon-512.png', rounded, 512);
-// Phones cut these to their own shape, so the background goes right to the edge.
-await save('icon-maskable-512.png', big, 512);
+await save('icon-maskable-512.png', maskable, 512);
+// iPhones round the corners themselves.
 await save('apple-touch-icon.png', full, 180);
 
 // An .ico is a short index followed by ordinary PNGs.

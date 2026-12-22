@@ -1,4 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="6" fill="#151817"/>
-  <path fill="#fff" fill-rule="evenodd" d="M16 2 4 10v18h24V10zM8 12v6h2v-4h6v4h8v-6zM8 20v6h8v-4h6v4h2v-6z"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><clipPath id="r"><rect width="32" height="32" rx="6"/></clipPath><g clip-path="url(#r)"><path d="M0 0h32v32H0z" fill="#f8eed9"/><path d="M16 5 8 9 5 15V28H27V15L24 9z" fill="#a63322"/><path d="M4 15.500 8 8.500 16 4.500 24 8.500 28 15.500" fill="none" stroke="#4f5720" stroke-width="3" stroke-linejoin="round"/><path d="M14 10h4v4h-4z" fill="#f8eed9"/><path d="M10 28V18H22V28M10 18 22 28M22 18 10 28" fill="none" stroke="#f8eed9" stroke-width="2"/><path d="M0 27h32v5H0z" fill="#4f5720"/></g></svg>

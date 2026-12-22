@@ -2,7 +2,8 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
 import { CATEGORIES } from '../add/Add';
-import { stickerFor } from '../add/draft';
+import { keepPhoto, stickerFor } from '../add/draft';
+import { fromFile, PhotoFile } from '../camera';
 import { daysUntil, full, period, relative } from '../dates';
 import { commit, db, stickerOf, type StickerSetting, type What } from '../db';
 import { Icon, nameOf, Opt, Photo, Top, useItems, useStickers, type Item as Entry } from '../ui';
@@ -127,6 +128,16 @@ function Form({ item, stickers }: { item: Entry; stickers: StickerSetting }) {
   const p = item.product;
   const [e, setE] = useState({ name: p.name, size: p.size, category: p.category, qty: String(item.qty), expiry: item.expiry ?? '', type: item.expiry_type, location: item.location });
   const set = (v: Partial<typeof e>) => setE({ ...e, ...v });
+  const [photo, setPhoto] = useState(p.photo_id);
+  const [photoProblem, setPhotoProblem] = useState('');
+  const takePhoto = async (f: File) => {
+    setPhotoProblem('');
+    try {
+      setPhoto(await keepPhoto(await fromFile(f)));
+    } catch {
+      setPhotoProblem('That photo didn’t work. Please try again.');
+    }
+  };
   const places = [...new Set((useItems() ?? []).map((b) => b.location))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   const qty = Math.min(100_000, Math.max(0, parseInt(e.qty, 10) || 0));
   const dateChanged = (e.expiry || null) !== item.expiry;
@@ -139,6 +150,7 @@ function Form({ item, stickers }: { item: Entry; stickers: StickerSetting }) {
       ...(e.name.trim() && e.name.trim() !== p.name && { name: e.name.trim(), label_state: 'set' as const }),
       ...(e.size.trim() !== p.size && { size: e.size.trim() }),
       ...(e.category !== p.category && { category: e.category }),
+      ...(photo !== p.photo_id && { photo_id: photo }),
     };
     if (Object.keys(product).length) todo.push({ kind: 'product_edit', target: p.id, fields: product });
     const batch = {
@@ -160,6 +172,16 @@ function Form({ item, stickers }: { item: Entry; stickers: StickerSetting }) {
     <form className="screen" onSubmit={(ev) => (ev.preventDefault(), void save())}>
       <Top title="Edit item" icon="cross" backLabel="Cancel" onBack={() => go(-1)} />
       <div className="scroll pad" style={{ gap: 16 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '96px minmax(0,1fr)', gap: 12, alignItems: 'center' }}>
+          <Photo id={photo} alt={photo ? 'Product photo' : ''} className="shot" height={96} />
+          <div className="stack" style={{ gap: 6 }}>
+            <PhotoFile onPhoto={(f) => void takePhoto(f)} className="b b2">
+              <Icon name="camera" />
+              {photo ? 'Change photo' : 'Add photo'}
+            </PhotoFile>
+            {photoProblem && <p role="status">{photoProblem}</p>}
+          </div>
+        </div>
         <label className="fld">
           Name
           <input type="text" maxLength={120} value={e.name} onChange={(x) => set({ name: x.target.value })} />

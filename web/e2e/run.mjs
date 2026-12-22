@@ -44,7 +44,12 @@ async function phone(name, options = {}) {
     await page.getByLabel('Your code').fill(codes.at(-1)[1]);
     await tap('Sign in');
   };
-  return { context, page, tap, see, shot, signIn };
+  // Gives the file picker behind a photo button a real JPEG, as if the phone's camera took one.
+  const pickPhoto = async (button) =>
+    page.locator('label', { hasText: button }).locator('input[type=file]').setInputFiles({ name: 'photo.jpg', mimeType: 'image/jpeg', buffer: await page.screenshot({ type: 'jpeg', quality: 50 }) });
+  // A photo that has actually loaded, not the empty placeholder.
+  const seePhoto = (alt) => page.waitForFunction((alt) => [...document.querySelectorAll(`img[alt="${alt}"]`)].some((i) => i.complete && i.naturalWidth > 0), alt);
+  return { context, page, tap, see, shot, signIn, pickPhoto, seePhoto };
 }
 const step = (s) => console.log('·', s);
 
@@ -71,6 +76,11 @@ try {
   await a.see('Heinz Baked beans');
   await a.see('415 g · Tins');
   await a.shot('04-found');
+  // Open Food Facts had no picture for this one, so take our own.
+  await a.pickPhoto('Add a photo');
+  await a.seePhoto('Product photo');
+  assert.equal(await a.page.getByText('Add a photo').count(), 0);
+  await a.shot('04b-found-own-photo');
   await a.tap('Yes, that’s it');
   await a.page.locator('.shut:enabled').waitFor();
   await a.shot('05-date-camera');
@@ -81,6 +91,8 @@ try {
   await a.tap('Date is right');
   await a.tap('6', true);
   await a.page.getByLabel('Name the place').fill('Garage rack A');
+  // The colour is shown before choosing where it goes, not only after saving.
+  await a.page.getByRole('status').filter({ hasText: 'Red sticker' }).filter({ hasText: 'Jan–Jun 2027' }).waitFor();
   await a.shot('07-quantity');
   await a.tap('Save 6 to Garage rack A');
   await a.see('Grab 6 red stickers');
@@ -207,6 +219,10 @@ try {
   await b.tap('Go to my stock');
   await b.see('7 × 415 g');
   await b.shot('20-stock-dark');
+  // Rowan's own photo of the beans reached the server, so Jo's phone can show it too.
+  await b.page.getByText('Heinz Baked beans').click();
+  await b.seePhoto('Product photo');
+  await b.tap('Back');
   await b.page.getByRole('link', { name: 'Settings' }).click();
   await b.see('Only the owner can change this');
   assert.equal(await b.page.getByRole('switch', { name: 'Use coloured stickers' }).count(), 0);
@@ -278,10 +294,17 @@ try {
   await a.page.getByLabel('Quantity').fill('3');
   await a.page.getByLabel('Expiry date').fill('2028-07-15');
   await a.see('This will need a green sticker instead.');
+  // Typed in with no photo, so add one now.
+  await a.pickPhoto('Add photo');
+  await a.seePhoto('Product photo');
+  await a.see('Change photo');
   await a.shot('27-edit');
   await a.tap('Save changes');
   await a.see('15 July 2028');
   await a.page.getByText('Green sticker', { exact: true }).waitFor();
+  await a.seePhoto('Product photo');
+  await a.page.reload();
+  await a.seePhoto('Product photo');
 
   step('connect another app, which can read the stock');
   await a.page.goto(`${URL}/settings/apps`);

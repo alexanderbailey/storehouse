@@ -152,13 +152,32 @@ function Scan() {
 
 function Found({ d }: { d: Draft }) {
   const go = useNavigate();
+  const [problem, setProblem] = useState('');
+  // Not every product in the database has a picture, so let people take their own.
+  const addPhoto = async (f: File) => {
+    setProblem('');
+    try {
+      patch({ photoId: await keepPhoto(await fromFile(f)) });
+    } catch {
+      setProblem('That photo didn’t work. Please try again.');
+    }
+  };
   return (
     <div className="screen">
       <Top title="Found it" backLabel="Back to scan" onBack={() => go('/add/scan')} />
       <div className="scroll pad">
         <div className="pop">
-          <Photo id={d.photoId} className="shot" height={320} />
+          <Photo id={d.photoId} alt={d.photoId ? 'Product photo' : ''} className="shot" height={d.photoId ? 320 : 200} />
         </div>
+        {!d.photoId && (
+          <div className="stack">
+            <PhotoFile onPhoto={(f) => void addPhoto(f)} className="b b2">
+              <Icon name="camera" />
+              Add a photo
+            </PhotoFile>
+            {problem && <p role="status">{problem}</p>}
+          </div>
+        )}
         <div className="stack">
           <h1>{d.name}</h1>
           <p className="mut" style={{ fontSize: 21 }}>
@@ -597,6 +616,8 @@ function Quantity({ d }: { d: Draft }) {
   if (!loaded) return <div className="screen" />;
   const typing = all || !places.length;
   const ready = d.location.trim() && !busy;
+  // Knowing the colour first helps decide where it goes, e.g. soonest dates at the front.
+  const { sticker } = stickerFor(d.expiry, stickers);
   return (
     <form
       className="screen"
@@ -609,6 +630,12 @@ function Quantity({ d }: { d: Draft }) {
       }}
     >
       <Top title={d.name || 'New item'} onBack={() => go(-1)} />
+      {sticker && (
+        <p className="band cond" role="status" style={{ background: sticker.bg, color: sticker.ink, fontSize: 21, padding: '10px 16px', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+          <span>{sticker.name} sticker</span>
+          <span>{period(sticker.start, sticker.end)}</span>
+        </p>
+      )}
       <div className="scroll pad" style={{ gap: 14 }}>
         <h2 style={{ fontSize: 26 }}>How many?</h2>
         <div className="step huge">

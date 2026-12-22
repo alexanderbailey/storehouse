@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect id="tile" width="512" height="512" fill="#151817"/>
+  <g id="mark" fill="#fff">
+    <path fill-rule="evenodd" d="M242 97a25 25 0 0 1 28 0l118 79a25 25 0 0 1 11 21v187a22 22 0 0 1-22 22H135a22 22 0 0 1-22-22V197a25 25 0 0 1 11-21zM256 129 145 203v73h222v-73zM145 300v74h222v-74z"/>
+    <path d="M171 280v-41a9 9 0 0 1 9-9h52a9 9 0 0 1 9 9v41zM263 280v-60a9 9 0 0 1 9-9h40a9 9 0 0 1 9 9v60zM271 181h42a5 5 0 0 1 5 5v12h-52v-12a5 5 0 0 1 5-5z"/>
+    <path d="M169 378v-47a9 9 0 0 1 9-9h80a9 9 0 0 1 9 9v47zM289 378v-33a9 9 0 0 1 9-9h36a9 9 0 0 1 9 9v33z"/>
+  </g>
+</svg>

@@ -50,11 +50,9 @@ export function SignIn({ invite, header }: { invite?: string; header?: ReactNode
     <div className="screen">
       {header ?? (
         <div style={{ background: 'var(--ink)', color: 'var(--inv)', padding: '36px 20px 30px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <svg viewBox="0 0 64 64" aria-hidden="true" style={{ width: 64, height: 64 }}>
-            <g fill="none" stroke="currentColor" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M7 24 32 7l25 17v33H7zM7 41h50" />
-              <path d="M17 41V30h11v11M36 57V48h11v9" />
-            </g>
+          <svg viewBox="106 86 300 326" aria-hidden="true" fill="currentColor" style={{ width: 66, height: 72 }}>
+            <path fillRule="evenodd" d="M242 97a25 25 0 0 1 28 0l118 79a25 25 0 0 1 11 21v187a22 22 0 0 1-22 22H135a22 22 0 0 1-22-22V197a25 25 0 0 1 11-21zM256 129 145 203v73h222v-73zM145 300v74h222v-74z" />
+            <path d="M171 280v-41a9 9 0 0 1 9-9h52a9 9 0 0 1 9 9v41zM263 280v-60a9 9 0 0 1 9-9h40a9 9 0 0 1 9 9v60zM271 181h42a5 5 0 0 1 5 5v12h-52v-12a5 5 0 0 1 5-5zM169 378v-47a9 9 0 0 1 9-9h80a9 9 0 0 1 9 9v47zM289 378v-33a9 9 0 0 1 9-9h36a9 9 0 0 1 9 9v33z" />
           </svg>
           <h1 style={{ fontSize: 52 }}>Storehouse</h1>
           <p style={{ fontSize: 22, lineHeight: 1.25 }}>Know what you’ve got, where it is, and what to eat first.</p>

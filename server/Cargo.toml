@@ -24,6 +24,9 @@ tower-http = { version = "0.7", features = ["trace", "compression-gzip", "set-he
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4"] }
+schemars = "1.2.3"
+web-push-native = { version = "0.6", features = ["vapid"] }
+rmcp = { version = "3.16", default-features = false, features = ["server", "macros", "transport-streamable-http-server"] }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

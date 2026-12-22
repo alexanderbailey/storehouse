@@ -209,7 +209,7 @@ try {
   await b.shot('20-stock-dark');
   await b.page.getByRole('link', { name: 'Settings' }).click();
   await b.see('Only the owner can change this');
-  assert.equal(await b.page.getByRole('switch').count(), 0);
+  assert.equal(await b.page.getByRole('switch', { name: 'Use coloured stickers' }).count(), 0);
 
   step('both use some while Jo is offline, and it adds up');
   await b.page.getByRole('link', { name: 'Stock' }).click();
@@ -283,9 +283,23 @@ try {
   await a.see('15 July 2028');
   await a.page.getByText('Green sticker', { exact: true }).waitFor();
 
+  step('connect another app, which can read the stock');
+  await a.page.goto(`${URL}/settings/apps`);
+  await a.page.getByLabel('App name').fill('Meal planner');
+  await a.tap('Make a key');
+  const key = await a.page.locator('[data-key]').textContent();
+  await a.shot('29-apps');
+  const reply = await fetch(`${URL}/mcp`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_stock', arguments: { search: 'honey' } } }),
+  }).then((r) => r.text());
+  assert.match(reply, /Clear honey/);
+
   step('stickers off leaves no trace outside settings');
   await a.page.goto(`${URL}/settings`);
-  await a.page.getByRole('switch').click();
+  await a.page.getByRole('switch', { name: 'Use coloured stickers' }).click();
+  await a.page.getByRole('switch', { name: 'Use coloured stickers', checked: false }).waitFor();
   for (const path of ['/', '/expiring', '/history']) {
     await a.page.goto(URL + path);
     await a.page.locator('.nav').waitFor();

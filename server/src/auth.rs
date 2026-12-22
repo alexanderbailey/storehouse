@@ -224,7 +224,7 @@ pub async fn me(State(app): State<App>, user: User) -> Result<Json<Value>> {
     let members: Vec<(String, String, String)> =
         sqlx::query_as("SELECT id, name, role FROM users ORDER BY created_at").fetch_all(&app.db).await?;
     let members: Vec<_> = members.into_iter().map(|(id, name, role)| json!({ "id": id, "name": name, "role": role })).collect();
-    Ok(Json(json!({ "user": user, "members": members, "ai": app.cfg.ai.is_some() })))
+    Ok(Json(json!({ "user": user, "members": members, "ai": app.cfg.ai.is_some(), "push_key": crate::alerts::public_key(&app) })))
 }
 
 #[derive(Deserialize)]

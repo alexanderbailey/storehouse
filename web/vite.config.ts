@@ -25,6 +25,7 @@ export default defineConfig({
         ],
       },
       workbox: {
+        importScripts: ['push.js'],
         globPatterns: ['**/*.{js,css,html,wasm,woff2,svg,png}'],
         maximumFileSizeToCacheInBytes: 4_000_000,
         navigateFallbackDenylist: [/^\/api\//, /^\/mcp/],

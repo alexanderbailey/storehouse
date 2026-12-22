@@ -9,7 +9,7 @@ use crate::{App, Config, auth, build, now, router};
 
 async fn app() -> App {
     let dir = std::env::temp_dir().join(format!("storehouse-{}", uuid::Uuid::new_v4()));
-    build(Config { port: 0, data_dir: dir, owner_email: None, ai: None, smtp: None, lookup_url: "http://127.0.0.1:9".into() }).await.unwrap()
+    build(Config { port: 0, data_dir: dir, owner_email: None, ai: None, smtp: None, lookup_url: "http://127.0.0.1:9".into(), push_contact: "mailto:test@example.com".into() }).await.unwrap()
 }
 
 async fn call(app: &App, method: &str, path: &str, cookie: &str, body: Value) -> (StatusCode, Value, String) {
@@ -183,4 +183,109 @@ async fn photo_ids_cannot_escape_the_folder() {
     for id in ["../storehouse.db", "x", ""] {
         assert!(crate::photos::store(&app, id, &[0xff, 0xd8, 0xff, 0]).await.is_err());
     }
+}
+
+#[tokio::test]
+async fn one_alert_per_item_in_plain_words() {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+    use std::sync::{Arc, Mutex};
+    use web_push_native::{decrypt, p256};
+
+    let app = app().await;
+    let (_, me) = sign_in(&app, "a@example.com", None).await;
+    let mut all = beans(now());
+    let batch = |id: &str, expiry: &str, kind: &str| {
+        let mut b = all[1].clone();
+        b["id"] = json!(format!("c-{id}"));
+        b["batch"]["id"] = json!(id);
+        b["batch"]["expiry"] = json!(expiry);
+        b["batch"]["expiry_type"] = json!(kind);
+        b
+    };
+    let extra = [batch("b2", "2027-03-01", "use_by"), batch("b3", "2027-03-20", "use_by"), batch("b4", "2027-02-01", "best_before")];
+    all.extend(extra);
+    sync(&app, &me, 0, all).await;
+
+    // A pretend phone, which unlocks messages as a real one would.
+    let got = Arc::new(Mutex::new(Vec::new()));
+    let sink = got.clone();
+    let push = axum::Router::new().route(
+        "/{id}",
+        axum::routing::post(move |axum::extract::Path(id): axum::extract::Path<String>, h: axum::http::HeaderMap, b: axum::body::Bytes| async move {
+            assert!(h["authorization"].to_str().unwrap().starts_with("vapid"));
+            if id == "gone" {
+                return StatusCode::GONE;
+            }
+            sink.lock().unwrap().push(b.to_vec());
+            StatusCode::CREATED
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async { axum::serve(listener, push).await });
+    let secret = p256::SecretKey::from_slice(&[7; 32]).unwrap();
+    let auth = [9u8; 16];
+    let user: String = sqlx::query_scalar("SELECT id FROM users").fetch_one(&app.db).await.unwrap();
+    for id in ["phone", "gone"] {
+        sqlx::query("INSERT INTO push_subscriptions VALUES (?, ?, ?, ?)")
+            .bind(format!("{base}/{id}"))
+            .bind(&user)
+            .bind(B64.encode(secret.public_key().to_sec1_bytes()))
+            .bind(B64.encode(auth))
+            .execute(&app.db)
+            .await
+            .unwrap();
+    }
+    let setting = json!({ "use_by": 3, "best_before": 30 });
+    let run = async |day: &str| {
+        crate::alerts::run(&app, day.parse().unwrap(), &setting).await.unwrap();
+        std::mem::take(&mut *got.lock().unwrap())
+            .into_iter()
+            .map(|m| serde_json::from_slice::<Value>(&decrypt(m, &secret, &auth).unwrap()).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let first = run("2027-02-27").await;
+    assert_eq!(first, [json!({ "title": "2 things to use soon", "body": "Beans: use by Mon 1 Mar\nBeans: best before Sun 14 Mar", "url": "/expiring" })]);
+    assert!(run("2027-02-27").await.is_empty(), "once a day");
+    assert!(run("2027-02-28").await.is_empty(), "nothing new");
+    assert_eq!(run("2027-03-19").await[0]["title"], "Beans: use by tomorrow");
+    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM push_subscriptions").fetch_one(&app.db).await.unwrap();
+    assert_eq!(left, 1, "phones that unsubscribed are forgotten");
+}
+
+#[tokio::test]
+async fn other_apps_can_read_stock_with_a_key() {
+    let app = app().await;
+    let (_, me) = sign_in(&app, "a@example.com", None).await;
+    sync(&app, &me, 0, beans(now())).await;
+    let ask = async |key: &str, body: Value| {
+        let req = Request::builder()
+            .method("POST")
+            .uri("/mcp")
+            .header(header::HOST, "stock.example.org")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT, "application/json, text/event-stream")
+            .header("mcp-protocol-version", "2025-06-18")
+            .header(header::AUTHORIZATION, format!("Bearer {key}"))
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let res = router(app.clone()).oneshot(req).await.unwrap();
+        let status = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        (status, String::from_utf8_lossy(&bytes).into_owned())
+    };
+    let hello = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "t", "version": "1" } } });
+    assert_eq!(ask("wrong", hello.clone()).await.0, StatusCode::UNAUTHORIZED);
+    let key = call(&app, "POST", "/keys", &me, json!({ "name": "Meals" })).await.1["key"].as_str().unwrap().to_owned();
+    let (s, body) = ask(&key, hello).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert!(body.contains("storehouse"), "{body}");
+    let list = |args: Value| json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "list_stock", "arguments": args } });
+    let (_, body) = ask(&key, list(json!({ "category": "tins" }))).await;
+    assert!(body.contains("Beans") && body.contains("2027-03-14"), "{body}");
+    let (_, body) = ask(&key, list(json!({ "search": "jam" }))).await;
+    assert!(!body.contains("Beans"), "{body}");
+    let id = call(&app, "GET", "/keys", &me, json!({})).await.1[0]["id"].as_str().unwrap().to_owned();
+    call(&app, "DELETE", &format!("/keys/{id}"), &me, json!({})).await;
+    assert_eq!(ask(&key, list(json!({}))).await.0, StatusCode::UNAUTHORIZED);
 }

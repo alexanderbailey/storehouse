@@ -16,6 +16,7 @@ import { Add } from './add/Add';
 import { startSync } from './api';
 import { db, type Me } from './db';
 import { loadRules } from './rules';
+import { Apps } from './screens/Apps';
 import { Colours, EditColour } from './screens/Colours';
 import { History } from './screens/History';
 import { EditItem, Item } from './screens/Item';
@@ -54,6 +55,7 @@ function Inside({ me, out, ready, chosen, synced }: { me?: Me; out: boolean; rea
       <Route path="/history" element={<History />} />
       <Route path="/settings" element={<Settings />} />
       <Route path="/settings/invite" element={<Invite />} />
+      <Route path="/settings/apps" element={<Apps />} />
       <Route path="/settings/stickers" element={<Colours />} />
       <Route path="/settings/stickers/:id" element={<EditColour />} />
       <Route path="*" element={<Navigate to="/" replace />} />

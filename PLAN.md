@@ -2,7 +2,7 @@
 
 An app for keeping track of a household's stored food and supplies: what you have, where it is, and when it expires.
 
-Status: planning only. Nothing has been built yet.
+Status: built. See README.md to run it.
 
 ## What it is
 
@@ -32,9 +32,10 @@ Status: planning only. Nothing has been built yet.
 When stickers are on:
 
 - Default: 7 colours, each covering a fixed half-year (Jan–Jun, Jul–Dec), so 3.5 years in total
-- Placeholder colours: red, orange, yellow, green, blue, purple, pink
+- Default colours: red, orange, yellow, green, blue, purple, pink
 - Colours, dates and period lengths can all be changed
 - The app warns you if a date falls outside your periods, or if a colour is about to be reused while old stock still has it
+- Changing a colour doesn't affect things already stickered
 
 ## Finding and using stock
 
@@ -46,13 +47,15 @@ When stickers are on:
 ## Expiry alerts
 
 - An "expiring soon" list in the app, plus push notifications
-- Default: 3 months and 1 month before, which can be changed
+- One alert per item: 3 days before a use by, 30 days before a best before. Both can be changed.
+- Sent together as one message in the morning
 - "Use by" and "best before" alerts are worded differently
 - On iPhone, push needs the app added to the home screen
 
 ## Household
 
-- Built-in sign-in, with invite links
+- Sign in with a 6-digit code sent by email, and join through an invite link
+- One household per install
 - Everyone can add, edit and use stock
 - Only the owner can invite people or change the sticker setup, including switching stickers on or off
 
@@ -69,9 +72,9 @@ When stickers are on:
 - Axum for the web server and API
 - SQLite through SQLx for the database
 - Photos stored as files next to the database
-- `web-push` for notifications
+- `web-push-native` for notifications
 - `rmcp` for the MCP layer
-- Claude API for reading photos. This is optional: without a key, details are typed in.
+- OpenAI for reading photos, or any service with the same API. This is optional: without a key, details are typed in.
 
 **Phone: TypeScript and React**
 - Built with Vite
@@ -83,19 +86,7 @@ When stickers are on:
 - Settings passed in as environment variables
 - HTTPS, domains and certificates are the hosting service's job. The camera, offline mode and push only work over HTTPS.
 
-## Build order
-
-1. Sign-in and invites, stock list, barcode scanning, typed expiry dates, stickers, Dockerfile
-2. Label and expiry photos
-3. Offline use and sync (the data is designed for this from step 1)
-4. Expiry alerts
-5. MCP layer, so a separate meal-prep app can see what's in stock
-
 ## Later, maybe
 
 - Minimum stock levels ("always keep 10 tins of tomatoes") and a shopping list of what's short
 - A copy of the food database on the server, so new barcodes work without internet
-
-## Still to decide
-
-- The real sticker colours, and their order

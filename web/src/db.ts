@@ -133,5 +133,5 @@ export async function absorb(reply: SyncReply, sent: number[]) {
 
 export async function wipe() {
   await Promise.all(db.tables.map((t) => t.clear()));
-  if ('caches' in window) await caches.delete('photos');
+  if ('caches' in globalThis) await caches.delete('photos');
 }

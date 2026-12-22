@@ -4,7 +4,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::{
-    App, ai, auth,
+    App, ai, alerts, auth,
     error::{Error, Result},
     lookup, now, photos, sync,
 };
@@ -15,6 +15,9 @@ pub async fn run(app: App) {
     loop {
         if let Err(e) = tick(&app).await {
             tracing::error!("Background work failed: {e:?}");
+        }
+        if let Err(e) = alerts::tick(&app).await {
+            tracing::error!("Alerts failed: {e:?}");
         }
         tokio::select! {
             _ = app.work.notified() => {}

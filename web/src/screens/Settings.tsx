@@ -5,6 +5,7 @@ import { stickerFor } from '../add/draft';
 import { api, ApiError, refreshMe, useOffline } from '../api';
 import { today } from '../dates';
 import { commit, db, wipe, type AlertSetting, type StickerSetting, type What } from '../db';
+import { pushState, turnOff, turnOn, type PushState } from '../push';
 import { stickerWindows } from '../rules';
 import { getTheme, setTheme, type Theme } from '../theme';
 import { Icon, Nav, Opt, Top, useMe, useStickers } from '../ui';
@@ -23,6 +24,13 @@ export async function setStickers(setting: StickerSetting) {
 const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 export const defaultAlerts = (): AlertSetting => ({ use_by: 3, best_before: 30, zone: zone() });
 const STEPS = { use_by: [1, 3, 5, 7, 14], best_before: [7, 14, 30, 60, 90] };
+const PUSH: Record<PushState, string> = {
+  on: 'One message in the morning when something needs using',
+  off: 'Off',
+  blocked: 'Blocked. Allow notifications for Storehouse in your phone’s settings',
+  install: 'Add Storehouse to your home screen first, then open it from there',
+  none: 'This browser can’t show alerts',
+};
 const before = (n: number) => (n === 1 ? '1 day before' : `${n} days before`);
 
 export function Settings() {
@@ -33,7 +41,12 @@ export function Settings() {
   const alerts = useLiveQuery(async () => ((await db.settings.get('alerts'))?.value as AlertSetting | undefined) ?? defaultAlerts(), []);
   const [theme, pickTheme] = useState(getTheme());
   const [problem, setProblem] = useState('');
-  useEffect(() => void refreshMe().catch(() => {}), []);
+  const [push, setPush] = useState<PushState>();
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    refreshMe().catch(() => {});
+    pushState().then(setPush, () => setPush('none'));
+  }, []);
   if (!me || !stickers || !alerts) return <div className="screen" />;
   const owner = me.user.role === 'owner';
 
@@ -74,6 +87,7 @@ export function Settings() {
     const left = (await db.outbox.count()) + (await db.photos.where('sent').equals(0).count());
     if (left && !confirm('Some changes haven’t synced yet and will be lost. Sign out anyway?')) return;
     await attempt(async () => {
+      await turnOff().catch(() => {});
       await api('POST', '/auth/sign-out');
       await wipe();
       go('/', { replace: true });
@@ -115,6 +129,29 @@ export function Settings() {
         </div>
         <h2 className="h">Alerts</h2>
         <div className="list">
+          {push && (
+            <div className="set">
+              <span>
+                <b>Alerts on this phone</b>
+                <span className="meta">{PUSH[push]}</span>
+              </span>
+              {(push === 'on' || push === 'off') && (
+                <button
+                  type="button"
+                  className="sw"
+                  role="switch"
+                  aria-label="Alerts on this phone"
+                  aria-checked={push === 'on'}
+                  disabled={offline || busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    await attempt(async () => setPush(await (push === 'on' ? turnOff() : turnOn())));
+                    setBusy(false);
+                  }}
+                />
+              )}
+            </div>
+          )}
           {alertRow('use_by', 'Use by')}
           {alertRow('best_before', 'Best before')}
         </div>
@@ -144,6 +181,9 @@ export function Settings() {
           <div style={{ padding: '12px 16px' }}>
             <button type="button" className="b b2" disabled={offline} onClick={() => go('/settings/invite')}>
               Invite someone
+            </button>
+            <button type="button" className="b b3" style={{ marginTop: 8 }} disabled={offline} onClick={() => go('/settings/apps')}>
+              Connected apps
             </button>
           </div>
         )}

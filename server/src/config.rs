@@ -11,6 +11,8 @@ pub struct Config {
     pub ai: Option<Ai>,
     pub smtp: Option<Smtp>,
     pub lookup_url: String,
+    /// Where push services can write if alerts from this server cause trouble.
+    pub push_contact: String,
 }
 
 /// Any service with an OpenAI-style chat completions API.
@@ -63,6 +65,7 @@ impl Config {
             ai,
             smtp,
             lookup_url: var("PRODUCT_LOOKUP_URL").unwrap_or_else(|| "https://world.openfoodfacts.org".into()),
+            push_contact: var("PUSH_CONTACT").unwrap_or_else(|| "mailto:storehouse@example.com".into()),
         })
     }
 

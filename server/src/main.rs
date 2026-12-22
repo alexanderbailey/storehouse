@@ -1,8 +1,10 @@
 mod ai;
+mod alerts;
 mod auth;
 mod config;
 mod error;
 mod lookup;
+mod mcp;
 mod photos;
 mod sync;
 #[cfg(test)]
@@ -27,6 +29,8 @@ pub struct Inner {
     pub db: SqlitePool,
     pub cfg: Config,
     pub http: reqwest::Client,
+    /// Proves to push services that alerts come from this server.
+    pub push_key: web_push_native::jwt_simple::algorithms::ES256KeyPair,
     /// Wakes the worker when there may be a photo to read.
     pub work: tokio::sync::Notify,
 }
@@ -53,7 +57,8 @@ pub async fn build(cfg: Config) -> anyhow::Result<App> {
         .timeout(Duration::from_secs(60))
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
-    Ok(Arc::new(Inner { db, cfg, http, work: Default::default() }))
+    let push_key = alerts::load_key(&db).await?;
+    Ok(Arc::new(Inner { db, cfg, http, push_key, work: Default::default() }))
 }
 
 pub fn router(app: App) -> Router {
@@ -70,14 +75,19 @@ pub fn router(app: App) -> Router {
         .route("/lookup/{barcode}", get(lookup::handler))
         .route("/photos/{id}", put(photos::upload).get(photos::download))
         .route("/photos/{id}/read", post(photos::read))
+        .route("/push", post(alerts::subscribe).delete(alerts::unsubscribe))
+        .route("/keys", get(mcp::list_keys).post(mcp::add_key))
+        .route("/keys/{id}", delete(mcp::remove_key))
         .fallback(|| async { error::Error::NotFound })
         .layer(DefaultBodyLimit::max(photos::MAX_BYTES))
         .layer(SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-store")));
     let head = |k: &'static str, v: &'static str| {
         SetResponseHeaderLayer::overriding(header::HeaderName::from_static(k), HeaderValue::from_static(v))
     };
+    let mcp = Router::new().fallback_service(mcp::service(app.clone())).layer(axum::middleware::from_fn_with_state(app.clone(), mcp::check_key));
     Router::new()
         .nest("/api", api)
+        .nest("/mcp", mcp)
         .fallback(web::serve)
         .layer(head("x-content-type-options", "nosniff"))
         .layer(head("referrer-policy", "no-referrer"))

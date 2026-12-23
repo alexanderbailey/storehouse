@@ -520,3 +520,41 @@ async fn other_discovery_addresses_are_not_the_app() {
         assert_eq!(res.status(), StatusCode::NOT_FOUND, "{path}");
     }
 }
+
+#[tokio::test]
+async fn open_packs_have_their_own_entry() {
+    let app = app().await;
+    let (_, me) = sign_in(&app, "a@example.com", None).await;
+    let t = now() - 10_000;
+    let pack = |id: &str, open: Value| {
+        json!({ "kind": "batch_add", "reason": "moved", "batch": { "id": id, "product_id": "p1", "location": "Garage", "qty": 1, "expiry": "2027-03-14", "expiry_type": "best_before",
+            "date_state": "set", "date_photo_id": null, "sticker": null, "open": open, "opened_on": "2026-12-23" } })
+    };
+    let mut changes = beans(t);
+    changes.extend([
+        change("o1", t, json!({ "kind": "batch_qty", "target": "b1", "delta": -1, "reason": "moved" })),
+        change("o2", t, pack("b2", json!("most"))),
+        change("o3", t + 2, json!({ "kind": "batch_edit", "target": "b2", "fields": { "open": "little" } })),
+        // Made earlier by a phone that was offline, so it doesn't win.
+        change("o4", t + 1, json!({ "kind": "batch_edit", "target": "b2", "fields": { "open": "half" } })),
+        change("o5", t, pack("b3", json!("37%"))),
+        change("o6", t, json!({ "kind": "batch_edit", "target": "b1", "fields": { "opened_on": "yesterday" } })),
+    ]);
+    let v = sync(&app, &me, 0, changes).await;
+    let refused: Vec<_> = v["rejected"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
+    assert_eq!(refused, ["o5", "o6"]);
+    let of = |id: &str| v["batches"].as_array().unwrap().iter().find(|b| b["id"] == id).unwrap().clone();
+    // The first came from a phone that doesn't know about open packs.
+    assert_eq!((of("b1")["qty"].clone(), of("b1")["open"].clone()), (json!(5), Value::Null));
+    assert_eq!((of("b2")["qty"].clone(), of("b2")["open"].clone(), of("b2")["opened_on"].clone()), (json!(1), json!("little"), json!("2026-12-23")));
+
+    let list = crate::mcp::list(&app, Default::default()).await.unwrap();
+    let open: Vec<_> = list["items"].as_array().unwrap().iter().map(|i| i["open"].clone()).collect();
+    assert!(open.contains(&json!("a little left")) && open.contains(&Value::Null), "{list}");
+
+    // Opening the last sealed one, then closing it again.
+    let v = sync(&app, &me, 0, vec![
+        change("o7", t + 3, json!({ "kind": "batch_edit", "target": "b2", "fields": { "open": null, "opened_on": null } })),
+    ]).await;
+    assert_eq!(v["batches"].as_array().unwrap().iter().find(|b| b["id"] == "b2").unwrap()["open"], Value::Null);
+}

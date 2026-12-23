@@ -30,6 +30,7 @@ Keeps track of what food and supplies you have, where they are, and what to use 
 
 - **Quick to add things.** Scan the barcode, photograph the date, and say where it lives. AI can read labels and dates for you, or you can type them in.
 - **Shows what to use first.** Everything is sorted by expiry, with one message in the morning when something needs using.
+- **Keeps track of open packs.** Say roughly how much is left, such as half a bag of peas, and see everything that's open in one tap.
 - **Coloured stickers, if you like them.** Each colour stands for a stretch of dates, so you can see what's oldest just by looking at the shelf.
 - **Works offline.** Use it in the garage or cellar, and it catches up later.
 - **Shared.** Invite the household with a link. Everyone sees the same stock.

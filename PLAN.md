@@ -40,8 +40,9 @@ When stickers are on:
 
 ## Finding and using stock
 
-- Search, and filter by category, location or expiry (and by colour, if stickers are on)
+- Search, and filter by category, location, expiry or what's open (and by colour, if stickers are on)
 - "Use one" button to reduce the quantity
+- An open pack has its own entry, showing roughly how much is left: nearly full, about half or a little left. "Open one" takes it from the sealed ones, and things can be added already open
 - Used-up items move to a history, where they can be quickly added again
 - Expired items stay in the list, clearly marked, until someone removes them
 

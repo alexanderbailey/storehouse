@@ -392,6 +392,78 @@ try {
   await a.page.reload();
   await a.seePhoto('Product photo');
 
+  step('open a pack, keep track of what is left, and finish it');
+  await a.page.goto(URL);
+  const lines = (name) => a.page.locator('button.row', { hasText: name });
+  await lines('Clear honey').waitFor();
+  const total = await a.page.locator('button.row').count();
+  await lines('Clear honey').click();
+  await a.tap('Open one');
+  await a.see('Opened one. It has its own line in your stock. 2 still sealed.');
+  await a.shot('27b-opened');
+  await a.tap('Undo');
+  await a.page.locator('b.cond[aria-live="polite"]', { hasText: /^3$/ }).waitFor();
+  await a.page.goto(URL);
+  await lines('Clear honey').waitFor();
+  assert.equal(await a.page.locator('button.row').count(), total);
+  await lines('Clear honey').click();
+  await a.tap('Open one');
+  await a.see('2 still sealed');
+  await a.page.goto(URL);
+  await lines('Open, nearly full').click();
+  await a.see('Opened 22 December 2026');
+  await a.page.getByText('Green sticker', { exact: true }).waitFor();
+  await a.tap('A little left');
+  await a.page.locator('b.cond[aria-live="polite"]', { hasText: 'A little left' }).waitFor();
+  assert.equal(await a.page.getByRole('button', { name: /^Open/ }).count(), 0);
+  await a.shot('27c-open-pack');
+
+  // Already open when it's added: it never joins the sealed ones, or another open one.
+  for (const left of ['About half', 'Nearly full']) {
+    await typed(a, 'Garden peas', '2028-07-15', { where: 'Freezer' });
+    await a.tap('Already open');
+    await a.tap(left);
+    await a.shot('27d-add-open');
+    await a.tap('Save open pack to Freezer');
+    await a.see('Open pack added to Freezer');
+    await a.see('Grab a green sticker');
+  }
+  await typed(a, 'Garden peas', '2028-07-15', { where: 'Freezer' });
+  await a.tap('6', true);
+  await a.tap('Save 6 to Freezer');
+  await a.tap('Done');
+  await lines('Garden peas').first().waitFor();
+  assert.equal(await lines('Garden peas').count(), 3);
+  await a.shot('27e-stock');
+  await a.tap('Open', true);
+  await a.page.waitForFunction(() => document.querySelectorAll('button.row').length === 3);
+  await a.shot('27f-open-only');
+  await a.tap('Open', true);
+  await a.page.waitForFunction((n) => document.querySelectorAll('button.row').length === n, total + 4);
+
+  await lines('Garden peas').filter({ hasText: 'about half' }).click();
+  await a.tap('Move');
+  await a.page.getByLabel(/somewhere new|Name the place/).fill('Garage freezer');
+  await a.tap('Move 1 to Garage freezer');
+  await a.see('Garage freezer');
+  await a.tap('Edit');
+  await a.tap('Sealed');
+  await a.page.getByLabel('Quantity').waitFor();
+  await a.tap('Already open');
+  await a.shot('27g-edit-open');
+  await a.tap('Save changes');
+  await a.tap('All gone');
+  await a.see('All used up.');
+  await a.tap('Undo');
+  await a.tap('All gone');
+  await a.tap('All gone. Back to stock');
+  // Used up in one go from here on, so the steps below find what they expect.
+  await lines('Open, a little left').click();
+  await a.tap('All gone');
+  await a.tap('All gone. Back to stock');
+  await b.page.goto(URL);
+  await b.see('Open, nearly full');
+
   step('move some of something to another place, then put it back');
   await a.page.goto(URL);
   const beans = (where) => a.page.locator('button.row', { hasText: 'Heinz Baked beans' }).filter({ hasText: where }).first();

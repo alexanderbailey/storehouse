@@ -1,6 +1,6 @@
 import { useNavigate } from 'react-router';
 import { dayMonth, daysUntil, span, weekday, year } from '../dates';
-import { Expired, Icon, nameOf, Nav, StickerPic, useItems, useStickers } from '../ui';
+import { Expired, Icon, LEFT, nameOf, Nav, StickerPic, useItems, useStickers } from '../ui';
 
 const GROUPS: [string, number, number][] = [
   ['Expired', -Infinity, -1],
@@ -55,7 +55,7 @@ export function Soon() {
                     <span>
                       <span className="nm">{nameOf(b.product)}</span>
                       <span className="meta">
-                        {b.qty} in {b.location}
+                        {b.open ? `Open, ${LEFT[b.open].toLowerCase()},` : b.qty} in {b.location}
                       </span>
                       {!useBy && (
                         <span className="meta">

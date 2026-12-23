@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { chooseSticker, type Sticker } from '../rules';
 import { today } from '../dates';
-import { commit, db, stickerOf, uuid, type Batch, type ExpiryType, type Product, type Reading, type StickerSetting, type What } from '../db';
+import { commit, db, stickerOf, uuid, type Batch, type ExpiryType, type Left, type Product, type Reading, type StickerSetting, type What } from '../db';
 
 /** The item being added, kept while moving between screens. */
 export type Draft = {
@@ -24,6 +24,8 @@ export type Draft = {
   reading: Reading | null;
   byHand: boolean;
   qty: number;
+  /** Set when it's one pack that's already open. */
+  open: Left | null;
   location: string;
   saved: boolean;
 };
@@ -31,7 +33,7 @@ export type Draft = {
 const blank = (): Draft => ({
   barcode: null, name: '', size: '', category: '', photoId: null, labelWaiting: false, source: 'typed',
   expiry: null, type: 'best_before', datePhotoId: null, dateWaiting: false, reading: null, byHand: false,
-  qty: 1, location: '', saved: false,
+  qty: 1, open: null, location: '', saved: false,
 });
 
 let draft: Draft | null = null;
@@ -110,19 +112,21 @@ export async function save(d: Draft, setting: StickerSetting | undefined) {
     };
     todo.push({ kind: 'product_add', product });
   }
+  // Each open pack is an entry of its own, as each has a different amount left.
   const twin =
-    !d.dateWaiting &&
+    !d.dateWaiting && !d.open &&
     (await db.batches
       .where('product_id')
       .equals(product.id)
-      .filter((b) => b.qty > 0 && b.date_state === date_state && b.expiry === d.expiry && (!d.expiry || b.expiry_type === d.type) && same(b.location, d.location) && stickerOf(b)?.bg === sticker?.bg)
+      .filter((b) => b.qty > 0 && !b.open && b.date_state === date_state && b.expiry === d.expiry && (!d.expiry || b.expiry_type === d.type) && same(b.location, d.location) && stickerOf(b)?.bg === sticker?.bg)
       .first());
   if (twin) todo.push({ kind: 'batch_qty', target: twin.id, delta: d.qty, reason: 'added' });
   else
     todo.push({
       kind: 'batch_add',
       batch: {
-        id: uuid(), product_id: product.id, location: d.location.trim(), qty: d.qty, expiry: d.expiry, expiry_type: d.type, date_state, date_photo_id: d.datePhotoId, sticker: worn,
+        id: uuid(), product_id: product.id, location: d.location.trim(), qty: d.open ? 1 : d.qty, expiry: d.expiry, expiry_type: d.type, date_state, date_photo_id: d.datePhotoId, sticker: worn,
+        open: d.open, opened_on: null,
       },
     });
   await commit(...todo);

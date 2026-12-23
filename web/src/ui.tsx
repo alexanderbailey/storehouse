@@ -1,6 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useState, type ReactNode } from 'react';
-import { NavLink } from 'react-router';
+import { NavLink, useParams } from 'react-router';
 import { dayMonth, daysUntil, today, year } from './dates';
 import { defaultStickers } from './rules';
 import { db, stickerOf, type Batch, type Left, type Me, type Product, type StickerSetting } from './db';
@@ -26,6 +26,7 @@ const PATHS = {
   tick: 'M5 12.5l4.5 4.5L19 7.5',
   warn: 'M12 3.5 2.5 20h19zM12 10v4.5M12 17.2v.1',
   pin: 'M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21zM12 7.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4z',
+  snow: 'M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9M9.5 4.5 12 7l2.5-2.5M9.5 19.5 12 17l2.5 2.5',
   box: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8',
 };
 export type IconName = keyof typeof PATHS;
@@ -179,3 +180,63 @@ export const PickLeft = ({ left, onPick }: { left: Left | null; onPick: (l: Left
     ))}
   </div>
 );
+
+export function useItem() {
+  const { id } = useParams();
+  return useLiveQuery(async (): Promise<Item | null> => {
+    const b = await db.batches.get(id!);
+    const product = b && (await db.products.get(b.product_id));
+    return b && product ? { ...b, product } : null;
+  }, [id]);
+}
+
+export const sameText = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+export const placesOf = (items: Item[]) => [...new Set(items.map((b) => b.location.trim()))].filter(Boolean).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+
+export function HowMany({ n, max, onChange }: { n: number; max: number; onChange: (n: number) => void }) {
+  const quick = [...new Set([1, 2, 3].filter((k) => k < max).concat(max))];
+  return (
+    <>
+      <div className="step huge">
+        <button type="button" aria-label="One fewer" onClick={() => onChange(Math.max(1, n - 1))}>
+          <Icon name="minus" large />
+        </button>
+        <b className="cond" aria-live="polite">
+          {n}
+        </b>
+        <button type="button" aria-label="One more" onClick={() => onChange(Math.min(max, n + 1))}>
+          <Icon name="plus" large />
+        </button>
+      </div>
+      {max > 1 && (
+        <div className="g4">
+          {quick.map((k) => (
+            <Opt key={k} className="mid" on={n === k} onClick={() => onChange(k)}>
+              <span style={{ fontSize: 20 }}>{k === max ? `All ${k}` : k}</span>
+            </Opt>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+export function PickPlace({ places, to, onPick, placeholder }: { places: string[]; to: string; onPick: (p: string) => void; placeholder: string }) {
+  return (
+    <>
+      {places.length > 0 && (
+        <div className="g2">
+          {places.map((p) => (
+            <Opt key={p} on={sameText(to, p)} onClick={() => onPick(p)}>
+              {p}
+            </Opt>
+          ))}
+        </div>
+      )}
+      <label className="fld">
+        {places.length ? 'Or somewhere new' : 'Name the place'}
+        <input type="text" maxLength={60} value={places.some((p) => sameText(p, to)) ? '' : to} onChange={(e) => onPick(e.target.value)} placeholder={placeholder} autoCapitalize="sentences" />
+      </label>
+    </>
+  );
+}

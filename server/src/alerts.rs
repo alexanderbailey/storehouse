@@ -98,6 +98,8 @@ async fn send(app: &App, endpoint: &str, p256dh: &str, auth: &str, message: &Val
 
 struct Due {
     id: String,
+    /// What this alert is remembered by, so it's only sent once.
+    key: String,
     expiry: NaiveDate,
     use_by: bool,
     name: String,
@@ -123,22 +125,29 @@ pub async fn run(app: &App, today: NaiveDate, setting: &Value) -> Result<()> {
         return Ok(());
     }
     let days = |k: &str, or: i64| setting[k].as_i64().unwrap_or(or);
-    let rows: Vec<(String, String, String, String, String, i64)> = sqlx::query_as(
-        "SELECT b.id, b.expiry, b.expiry_type, p.name, b.location, b.qty FROM batches b JOIN products p ON p.id = b.product_id
-         WHERE b.qty > 0 AND b.expiry >= ? AND b.expiry <= CASE b.expiry_type WHEN 'use_by' THEN ? ELSE ? END
-         AND NOT EXISTS (SELECT 1 FROM alerted a WHERE a.batch_id = b.id AND a.expiry = b.expiry)
+    // Something opened or defrosted only keeps for days, so it's mentioned the day before and again on the day.
+    // Something frozen is given a rough date months away, so a week's notice is plenty.
+    let rows: Vec<(String, String, String, String, String, String, i64)> = sqlx::query_as(
+        "SELECT b.id, b.key, b.expiry, b.expiry_type, p.name, b.location, b.qty
+         FROM (SELECT *, CASE WHEN printed IS NOT NULL AND frozen_on IS NULL AND expiry = ?1 THEN expiry || ' today' ELSE expiry END AS key FROM batches) b
+         JOIN products p ON p.id = b.product_id
+         WHERE b.qty > 0 AND b.expiry >= ?1
+         AND b.expiry <= CASE WHEN b.frozen_on IS NOT NULL THEN ?2 WHEN b.printed IS NOT NULL THEN ?3 WHEN b.expiry_type = 'use_by' THEN ?4 ELSE ?5 END
+         AND NOT EXISTS (SELECT 1 FROM alerted a WHERE a.batch_id = b.id AND a.expiry = b.key)
          ORDER BY b.expiry_type = 'use_by' DESC, b.expiry",
     )
     .bind(today.to_string())
+    .bind((today + chrono::Duration::days(days("best_before", 30).min(7))).to_string())
+    .bind((today + chrono::Duration::days(1)).to_string())
     .bind((today + chrono::Duration::days(days("use_by", 3))).to_string())
     .bind((today + chrono::Duration::days(days("best_before", 30))).to_string())
     .fetch_all(&app.db)
     .await?;
     let due: Vec<Due> = rows
         .into_iter()
-        .filter_map(|(id, expiry, kind, name, location, qty)| {
+        .filter_map(|(id, key, expiry, kind, name, location, qty)| {
             let name = if name.is_empty() { "Unnamed item".into() } else { name };
-            Some(Due { id, expiry: expiry.parse().ok()?, use_by: kind == "use_by", name, location, qty })
+            Some(Due { id, key, expiry: expiry.parse().ok()?, use_by: kind == "use_by", name, location, qty })
         })
         .collect();
     if !due.is_empty() {
@@ -158,7 +167,7 @@ pub async fn run(app: &App, today: NaiveDate, setting: &Value) -> Result<()> {
     }
     let mut tx = app.db.begin().await?;
     for d in &due {
-        sqlx::query("INSERT OR IGNORE INTO alerted VALUES (?, ?)").bind(&d.id).bind(d.expiry.to_string()).execute(&mut *tx).await?;
+        sqlx::query("INSERT OR IGNORE INTO alerted VALUES (?, ?)").bind(&d.id).bind(&d.key).execute(&mut *tx).await?;
     }
     sqlx::query("INSERT OR REPLACE INTO internal VALUES ('alerts_done', ?)").bind(today.to_string()).execute(&mut *tx).await?;
     tx.commit().await?;

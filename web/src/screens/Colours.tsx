@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
 import { addMonths, period, today } from '../dates';
 import { commit, db, stickerOf, uuid, type StickerSetting, type What } from '../db';
+import { labelDate } from '../keep';
 import { affected, asShown, stickerProblem, stickerSchedule, stickerWindows, trimEnd, withoutColour, type Colour, type Sticker, type StickerConfig, type Swap } from '../rules';
 import { Icon, Top, useMe, useStickers } from '../ui';
 
@@ -90,7 +91,7 @@ function Editor({ id: asked, setting }: { id: string; setting: StickerSetting })
   const leave = () => go('/settings/stickers');
   const [asking, setAsking] = useState<{ next: StickerConfig; ask: Swap[]; redate: Swap[] } | null>(null);
   async function save(next = config) {
-    const items = (await db.batches.filter((b) => b.qty > 0 && b.date_state === 'set' && !!b.sticker).toArray()).map((b) => ({ id: b.id, expiry: b.expiry, worn: stickerOf(b) }));
+    const items = (await db.batches.filter((b) => b.qty > 0 && (b.date_state === 'set' || !!b.printed) && !!b.sticker).toArray()).map((b) => ({ id: b.id, expiry: labelDate(b), worn: stickerOf(b) }));
     const { ask, redate } = affected(setting.config, next, items, today());
     if (ask.length) setAsking({ next, ask, redate });
     else await finish(next, redate);

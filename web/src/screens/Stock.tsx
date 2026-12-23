@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { CATEGORIES } from '../add/Add';
 import { useOffline } from '../api';
-import { daysUntil, period, today } from '../dates';
+import { dayMonth, daysUntil, period, today } from '../dates';
 import { db, stickerOf } from '../db';
 import { stickerWindows, type Sticker } from '../rules';
 import { Bar, DateCell, Icon, LEFT, nameOf, Nav, StickerPic, useItems, useStickers, useWaiting, type Item } from '../ui';
@@ -145,6 +145,7 @@ export function Stock() {
                     )}
                     <br />
                     {b.location}
+                    {b.frozen_on && `, frozen ${dayMonth(b.frozen_on)}`}
                   </span>
                   {offline && waiting?.has(b.id) && (
                     <span className="meta" style={{ color: 'var(--ink)', fontWeight: 600 }}>

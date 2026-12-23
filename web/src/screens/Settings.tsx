@@ -14,7 +14,7 @@ import { Icon, Nav, Opt, Top, useMe, useStickers } from '../ui';
 export async function setStickers(setting: StickerSetting) {
   const todo: What[] = [{ kind: 'setting', key: 'stickers', value: setting }];
   if (setting.on)
-    for (const b of await db.batches.filter((b) => b.qty > 0 && !!b.expiry && !b.sticker).toArray()) {
+    for (const b of await db.batches.filter((b) => b.qty > 0 && !!b.expiry && !b.sticker && !b.printed).toArray()) {
       const { sticker } = stickerFor(b.expiry, setting);
       if (sticker) todo.push({ kind: 'batch_edit', target: b.id, fields: { sticker: JSON.stringify(sticker) } });
     }

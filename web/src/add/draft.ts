@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { chooseSticker, type Sticker } from '../rules';
 import { today } from '../dates';
+import { afterOpening } from '../keep';
 import { commit, db, stickerOf, uuid, type Batch, type ExpiryType, type Left, type Product, type Reading, type StickerSetting, type What } from '../db';
 
 /** The item being added, kept while moving between screens. */
@@ -26,6 +27,11 @@ export type Draft = {
   qty: number;
   /** Set when it's one pack that's already open. */
   open: Left | null;
+  openedOn: string | null;
+  /** Days it keeps once opened, if that's been said. */
+  within: number | null;
+  /** The date it ended up with, when that isn't the printed one. */
+  due: string | null;
   location: string;
   saved: boolean;
 };
@@ -33,7 +39,7 @@ export type Draft = {
 const blank = (): Draft => ({
   barcode: null, name: '', size: '', category: '', photoId: null, labelWaiting: false, source: 'typed',
   expiry: null, type: 'best_before', datePhotoId: null, dateWaiting: false, reading: null, byHand: false,
-  qty: 1, open: null, location: '', saved: false,
+  qty: 1, open: null, openedOn: null, within: null, due: null, location: '', saved: false,
 });
 
 let draft: Draft | null = null;
@@ -55,7 +61,7 @@ export const addedCount = () => count;
 export const resetCount = () => (count = 0);
 
 export const fromProduct = (p: Product): Partial<Draft> => ({
-  productId: p.id, barcode: p.barcode, name: p.name, size: p.size, category: p.category, photoId: p.photo_id, source: 'found',
+  productId: p.id, barcode: p.barcode, name: p.name, size: p.size, category: p.category, photoId: p.photo_id, within: p.use_within ?? null, source: 'found',
 });
 
 export function draftFromBatch(b: Batch, p: Product): Partial<Draft> {
@@ -82,21 +88,28 @@ export function stickerFor(date: string | null, setting: StickerSetting | undefi
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
+/** The product this is, if we've had it before. */
+export const knownProduct = async (d: Draft): Promise<Product | undefined> =>
+    (d.productId && (await db.products.get(d.productId))) ||
+    (d.barcode && (await db.products.where('barcode').equals(d.barcode).first())) ||
+    (d.name.trim() && !d.barcode && (await db.products.filter((p) => same(p.name, d.name) && same(p.size, d.size)).first())) ||
+    undefined;
+
 export async function save(d: Draft, setting: StickerSetting | undefined) {
   const { sticker } = stickerFor(d.expiry, setting);
   const worn = sticker && JSON.stringify(sticker);
   const date_state = d.dateWaiting ? 'waiting' : d.expiry ? 'set' : 'none';
   if (d.batchId) {
-    await commit({ kind: 'batch_edit', target: d.batchId, fields: { expiry: d.expiry, expiry_type: d.type, date_state, sticker: worn } });
-    patch({ saved: true });
+    // It may have been opened while its date was still to be read.
+    const b = await db.batches.get(d.batchId);
+    const fields = { expiry: d.expiry, expiry_type: d.type, date_state, printed: null } as const;
+    const limit = b?.open && b.opened_on && d.within ? afterOpening(fields, b.opened_on, d.within) : null;
+    await commit({ kind: 'batch_edit', target: d.batchId, fields: { ...fields, ...limit, sticker: worn } });
+    patch({ saved: true, due: limit?.printed ? limit.expiry : null });
     return;
   }
   const todo: What[] = [];
-  let product =
-    (d.productId && (await db.products.get(d.productId))) ||
-    (d.barcode && (await db.products.where('barcode').equals(d.barcode).first())) ||
-    (d.name.trim() && !d.barcode && (await db.products.filter((p) => same(p.name, d.name) && same(p.size, d.size)).first())) ||
-    undefined;
+  let product = await knownProduct(d);
   if (product) {
     const old = product;
     const fields = {
@@ -104,11 +117,13 @@ export async function save(d: Draft, setting: StickerSetting | undefined) {
       ...(d.size.trim() && d.size.trim() !== old.size && { size: d.size.trim() }),
       ...(d.category && d.category !== old.category && { category: d.category }),
       ...(d.photoId && d.photoId !== old.photo_id && { photo_id: d.photoId }),
+      ...(d.open && d.within !== null && d.within !== (old.use_within ?? null) && { use_within: d.within }),
     };
     if (Object.keys(fields).length) todo.push({ kind: 'product_edit', target: old.id, fields });
   } else {
     product = {
       id: uuid(), barcode: d.barcode, name: d.name.trim(), size: d.size.trim(), category: d.category, photo_id: d.photoId, label_state: d.labelWaiting ? 'waiting' : 'set',
+      use_within: d.open ? d.within : null,
     };
     todo.push({ kind: 'product_add', product });
   }
@@ -118,20 +133,22 @@ export async function save(d: Draft, setting: StickerSetting | undefined) {
     (await db.batches
       .where('product_id')
       .equals(product.id)
-      .filter((b) => b.qty > 0 && !b.open && b.date_state === date_state && b.expiry === d.expiry && (!d.expiry || b.expiry_type === d.type) && same(b.location, d.location) && stickerOf(b)?.bg === sticker?.bg)
+      .filter((b) => b.qty > 0 && !b.open && !b.printed && b.date_state === date_state && b.expiry === d.expiry && (!d.expiry || b.expiry_type === d.type) && same(b.location, d.location) && stickerOf(b)?.bg === sticker?.bg)
       .first());
+  const opened_on = d.open && d.within ? (d.openedOn ?? today()) : null;
+  const limit = opened_on && !d.dateWaiting ? afterOpening({ expiry: d.expiry, expiry_type: d.type, date_state }, opened_on, d.within!) : null;
   if (twin) todo.push({ kind: 'batch_qty', target: twin.id, delta: d.qty, reason: 'added' });
   else
     todo.push({
       kind: 'batch_add',
       batch: {
         id: uuid(), product_id: product.id, location: d.location.trim(), qty: d.open ? 1 : d.qty, expiry: d.expiry, expiry_type: d.type, date_state, date_photo_id: d.datePhotoId, sticker: worn,
-        open: d.open, opened_on: null,
+        open: d.open, opened_on, ...limit,
       },
     });
   await commit(...todo);
   count += 1;
-  patch({ saved: true });
+  patch({ saved: true, due: limit?.printed ? limit.expiry : null });
   void navigator.storage?.persist?.();
 }
 

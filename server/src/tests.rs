@@ -227,6 +227,11 @@ async fn one_alert_per_item_in_plain_words() {
         b
     };
     let extra = [batch("b2", "2027-03-01", "use_by"), batch("b3", "2027-03-20", "use_by"), batch("b4", "2027-02-01", "best_before")];
+    let mut short = batch("b5", "2027-04-10", "use_by");
+    short["batch"]["printed"] = json!(r#"{"expiry":"2027-05-01","type":"use_by"}"#);
+    let mut frozen = batch("b6", "2027-06-20", "best_before");
+    frozen["batch"]["printed"] = short["batch"]["printed"].clone();
+    frozen["batch"]["frozen_on"] = json!("2027-03-20");
     all.extend(extra);
     sync(&app, &me, 0, all).await;
 
@@ -273,6 +278,14 @@ async fn one_alert_per_item_in_plain_words() {
     assert!(run("2027-02-27").await.is_empty(), "once a day");
     assert!(run("2027-02-28").await.is_empty(), "nothing new");
     assert_eq!(run("2027-03-19").await[0]["title"], "Beans: use by tomorrow");
+
+    // Something opened gets the day before and the day itself; something frozen gets a week.
+    assert_eq!(sync(&app, &me, 0, vec![short, frozen]).await["rejected"], json!([]));
+    assert!(run("2027-04-08").await.is_empty(), "too soon");
+    assert_eq!(run("2027-04-09").await[0]["title"], "Beans: use by tomorrow");
+    assert_eq!(run("2027-04-10").await[0]["title"], "Beans: use by today");
+    assert!(run("2027-04-11").await.is_empty() && run("2027-06-12").await.is_empty());
+    assert_eq!(run("2027-06-13").await[0]["title"], "Beans: best before Sun 20 Jun");
     let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM push_subscriptions").fetch_one(&app.db).await.unwrap();
     assert_eq!(left, 1, "phones that unsubscribed are forgotten");
 }
@@ -557,4 +570,32 @@ async fn open_packs_have_their_own_entry() {
         change("o7", t + 3, json!({ "kind": "batch_edit", "target": "b2", "fields": { "open": null, "opened_on": null } })),
     ]).await;
     assert_eq!(v["batches"].as_array().unwrap().iter().find(|b| b["id"] == "b2").unwrap()["open"], Value::Null);
+}
+
+#[tokio::test]
+async fn opening_and_freezing_keep_the_printed_date() {
+    let app = app().await;
+    let (_, me) = sign_in(&app, "a@example.com", None).await;
+    let t = now() - 10_000;
+    let edit = |id: &str, kind: &str, target: &str, fields: Value| change(id, t, json!({ "kind": kind, "target": target, "fields": fields }));
+    let mut changes = beans(t);
+    let printed = r#"{"expiry":"2027-03-14","type":"best_before"}"#;
+    changes.extend([
+        edit("k1", "product_edit", "p1", json!({ "use_within": 3 })),
+        edit("k2", "batch_edit", "b1", json!({ "expiry": "2026-12-26", "expiry_type": "use_by", "printed": printed, "frozen_on": "2026-12-23" })),
+        edit("k3", "product_edit", "p1", json!({ "use_within": "soon" })),
+        edit("k4", "product_edit", "p1", json!({ "use_within": -1 })),
+        edit("k5", "batch_edit", "b1", json!({ "printed": "2027-03-14" })),
+        edit("k6", "batch_edit", "b1", json!({ "printed": r#"{"expiry":"soon","type":"use_by"}"# })),
+        edit("k7", "batch_edit", "b1", json!({ "thawed_on": "today" })),
+    ]);
+    let v = sync(&app, &me, 0, changes).await;
+    let refused: Vec<_> = v["rejected"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
+    assert_eq!(refused, ["k3", "k4", "k5", "k6", "k7"]);
+    assert_eq!((&v["products"][0]["use_within"], &v["batches"][0]["printed"]), (&json!(3), &json!(printed)));
+    let item = &crate::mcp::list(&app, Default::default()).await.unwrap()["items"][0];
+    assert_eq!((&item["expiry"], &item["printed_expiry"], &item["frozen_on"]), (&json!("2026-12-26"), &json!("2027-03-14"), &json!("2026-12-23")));
+    // Forgetting it again.
+    let v = sync(&app, &me, 0, vec![edit("k8", "product_edit", "p1", json!({ "use_within": null }))]).await;
+    assert_eq!(v["products"][0]["use_within"], Value::Null);
 }

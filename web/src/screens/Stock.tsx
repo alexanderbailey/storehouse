@@ -3,37 +3,26 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { CATEGORIES } from '../add/Add';
 import { useOffline } from '../api';
-import { dayMonth, daysUntil, period, today } from '../dates';
+import { dayMonth, today } from '../dates';
 import { db, stickerOf } from '../db';
 import { stickerWindows, type Sticker } from '../rules';
-import { Bar, DateCell, Icon, LEFT, nameOf, Nav, StickerPic, useItems, useStickers, useWaiting, type Item } from '../ui';
+import { expires, Expiry, expiryLabel } from './Expiry';
+import { coloursIn } from './Sticker';
+import { Bar, DateCell, Icon, LEFT, nameOf, Nav, Sheet, StickerPic, useItems, useStickers, useWaiting, type Item } from '../ui';
 
 type Key = 'cat' | 'loc' | 'exp' | 'col' | 'open';
 type Filters = Partial<Record<Key, string>>;
 
-const EXPIRY: Record<string, (b: Item) => boolean> = {
-  Expired: (b) => !!b.expiry && daysUntil(b.expiry) < 0,
-  'Next 30 days': (b) => within(b, 30),
-  'Next 3 months': (b) => within(b, 92),
-  'Next 12 months': (b) => within(b, 365),
-  Frozen: (b) => !!b.frozen_on,
-  'No expiry date': (b) => b.date_state === 'none',
-};
-const within = (b: Item, days: number) => !!b.expiry && daysUntil(b.expiry) >= 0 && daysUntil(b.expiry) <= days;
-
 const TEST: Record<Key, (b: Item, v: string) => boolean> = {
   cat: (b, v) => b.product.category === v,
   loc: (b, v) => b.location === v,
-  exp: (b, v) => EXPIRY[v]!(b),
+  exp: expires,
   open: (b) => !!b.open,
-  col: (b, v) => {
-    const s = stickerOf(b);
-    return !!s && rangeOf(s) === v;
-  },
+  // By what's stuck on it, whatever its date.
+  col: (b, v) => keyOf(stickerOf(b)) === v,
 };
-
-/** The same colour can stand for several stretches of dates, so the filter goes by both. */
-const rangeOf = (s: Sticker) => `${s.bg} ${s.start} ${s.end}`;
+const NONE = 'none';
+const keyOf = (s: Sticker | null) => (s ? `${s.bg} ${s.name}` : NONE);
 
 // Kept while the app is open, so coming back from an item doesn't lose your place.
 let kept: { q: string; f: Filters } = { q: '', f: {} };
@@ -50,33 +39,23 @@ export function Stock() {
   const update = (v: Partial<typeof kept>) => setState((s) => (kept = { ...s, ...v }));
   if (!items || !stickers) return <div className="screen" />;
 
-  // A colour filter must not linger once stickers are off.
+  // A sticker filter must not linger once stickers are off.
   const active = (Object.entries(f) as [Key, string][]).filter(([k, v]) => v && (k !== 'col' || stickers.on));
-  const rows = items
-    .filter((b) => `${b.product.name} ${b.product.category} ${b.location}`.toLowerCase().includes(q.trim().toLowerCase()) && active.every(([k, v]) => TEST[k](b, v)))
-    .sort((a, b) => rank(a).localeCompare(rank(b)));
+  const found = (on: [Key, string][]) =>
+    items.filter((b) => `${b.product.name} ${b.product.category} ${b.location}`.toLowerCase().includes(q.trim().toLowerCase()) && on.every(([k, v]) => TEST[k](b, v)));
+  const rows = found(active).sort((a, b) => rank(a).localeCompare(rank(b)));
   const checks = items.filter((b) => b.date_state === 'check');
 
-  const colours = new Map<string, Sticker>();
-  if (stickers.on) {
-    // Colours no longer in use may still be on the shelf.
-    const worn = items.flatMap((b) => stickerOf(b) ?? []);
-    for (const s of [...stickerWindows(stickers.config, today()), ...worn].sort((a, b) => a.start.localeCompare(b.start))) if (!colours.has(rangeOf(s))) colours.set(rangeOf(s), s);
-  }
+  // Colours no longer in use may still be on the shelf.
+  const colours = new Map(stickers.on ? coloursIn([...stickerWindows(stickers.config, today()), ...items.flatMap((b) => stickerOf(b) ?? [])]).map((s) => [keyOf(s), s]) : []);
   const kinds: [Key, string, string[]][] = [
     ['cat', 'Category', CATEGORIES],
     ['loc', 'Location', [...new Set(items.map((b) => b.location))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))],
-    ['exp', 'Expiry', Object.keys(EXPIRY)],
+    ['exp', 'Expiry', []],
   ];
-  if (stickers.on) kinds.push(['col', 'Colour', [...colours.keys()]]);
+  if (stickers.on) kinds.push(['col', 'Sticker', [...colours.keys(), NONE]]);
   const sheet = kinds.find(([k]) => k === open);
-  const label = (k: Key, v: string) => (k === 'col' ? (colours.get(v)?.name ?? 'Colour') : v);
-  // On its own, a colour used more than once doesn't say which dates. There's only room for the year.
-  const chip = (k: Key, v: string) => {
-    const s = k === 'col' && colours.get(v);
-    if (!s || [...colours.values()].filter((o) => o.name === s.name).length < 2) return { text: label(k, v) };
-    return { text: `${s.name} ${s.start.slice(0, 4)}`, full: `${s.name} ${period(s.start, s.end)}` };
-  };
+  const label = (k: Key, v: string) => (k === 'exp' ? expiryLabel(v) : k !== 'col' ? v : v === NONE ? 'No sticker' : (colours.get(v)?.name ?? 'Sticker'));
 
   return (
     <div className="screen">
@@ -113,8 +92,8 @@ export function Stock() {
             {kinds.map(([k, name]) => {
               const v = active.find(([a]) => a === k)?.[1];
               return (
-                <button key={k} type="button" className={`chip cond ${v ? 'on' : ''}`} aria-label={v && chip(k, v).full} aria-haspopup="dialog" onClick={() => setOpen(k)}>
-                  {v ? chip(k, v).text : name}
+                <button key={k} type="button" className={`chip cond ${v ? 'on' : ''}`} aria-haspopup="dialog" onClick={() => setOpen(k)}>
+                  {v ? label(k, v) : name}
                 </button>
               );
             })}
@@ -195,27 +174,28 @@ export function Stock() {
         </button>
       </div>
       <Nav flat />
-      {sheet && (
-        <div className="veil" onClick={() => setOpen(null)} onKeyDown={(e) => e.key === 'Escape' && setOpen(null)}>
-          <div className="sheet" role="dialog" aria-modal="true" aria-label={sheet[1]} onClick={(e) => e.stopPropagation()}>
-            <div className="between" style={{ alignItems: 'center' }}>
-              <h2 style={{ fontSize: 26 }}>{sheet[1]}</h2>
-              <button type="button" className="ib" aria-label="Close" autoFocus onClick={() => setOpen(null)}>
-                <Icon name="cross" />
+      {sheet && sheet[0] === 'exp' && (
+        <Expiry
+          value={f.exp ?? ''}
+          colours={stickers.on ? stickerWindows(stickers.config, today()) : []}
+          count={(v) => found([...active.filter(([k]) => k !== 'exp'), ...(v ? [['exp', v] as [Key, string]] : [])]).length}
+          onPick={(exp) => (update({ f: { ...f, exp } }), setOpen(null))}
+          onClose={() => setOpen(null)}
+        />
+      )}
+      {sheet && sheet[0] !== 'exp' && (
+        <Sheet title={sheet[1]} onClose={() => setOpen(null)}>
+          {['', ...sheet[2]].map((v) => {
+            const [k] = sheet;
+            return (
+              <button key={v} type="button" className={`opt line ${(f[k] ?? '') === v ? 'on' : ''}`} onClick={() => (update({ f: { ...f, [k]: v } }), setOpen(null))}>
+                {k === 'col' && v && <span className={`swatch ${v === NONE ? 'none' : ''}`} style={{ width: 36, height: 36, background: colours.get(v)?.bg }} />}
+                <span style={{ flex: 1 }}>{v ? label(k, v) : 'All'}</span>
+                {v && <small>{items.filter((b) => TEST[k](b, v)).length}</small>}
               </button>
-            </div>
-            {['', ...sheet[2]].map((v) => {
-              const [k] = sheet;
-              return (
-                <button key={v} type="button" className={`opt line ${(f[k] ?? '') === v ? 'on' : ''}`} onClick={() => (update({ f: { ...f, [k]: v } }), setOpen(null))}>
-                  {k === 'col' && v && <span className="swatch" style={{ width: 36, height: 36, background: colours.get(v)!.bg }} />}
-                  <span style={{ flex: 1 }}>{v ? label(k, v) : 'All'}</span>
-                  {v && <small>{k === 'col' && `${period(colours.get(v)!.start, colours.get(v)!.end)} · `}{items.filter((b) => TEST[k](b, v)).length}</small>}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+            );
+          })}
+        </Sheet>
       )}
     </div>
   );

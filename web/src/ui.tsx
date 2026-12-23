@@ -248,3 +248,17 @@ export function PickPlace({ places, to, onPick, placeholder }: { places: string[
     </>
   );
 }
+
+export const Sheet = ({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) => (
+  <div className="veil" onClick={onClose} onKeyDown={(e) => e.key === 'Escape' && onClose()}>
+    <div className="sheet" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
+      <div className="between" style={{ alignItems: 'center' }}>
+        <h2 style={{ fontSize: 26 }}>{title}</h2>
+        <button type="button" className="ib" aria-label="Close" autoFocus onClick={onClose}>
+          <Icon name="cross" />
+        </button>
+      </div>
+      {children}
+    </div>
+  </div>
+);

@@ -5,10 +5,11 @@ import { api, ApiError, isOffline, sendPhoto, useOffline } from '../api';
 import { readFrom, watch } from '../barcode';
 import { Corners, fromFile, PhotoFile, snap, Torch, useCamera, View } from '../camera';
 import { addDays, addMonths, full, locale, period, relative, toDate, today } from '../dates';
-import { db, type Reading } from '../db';
+import { db, sameSticker, type Reading, type StickerSetting } from '../db';
 import { Icon, Opt, Photo, PickLeft, Top, useItems, useMe, useStickers, type Item } from '../ui';
+import { noteFor, StickerBar } from '../screens/Sticker';
 import { PickDays, PickMonths, PickOpened } from '../screens/Within';
-import { addedCount, afterReading, draftFromBatch, fromProduct, getDraft, keepPhoto, knownProduct, patch, resetCount, save, start, stickerFor, useDraft, type Draft } from './draft';
+import { addedCount, afterReading, chooseFor, draftFromBatch, fromProduct, getDraft, keepPhoto, knownProduct, patch, resetCount, save, start, stickerFor, useDraft, type Draft } from './draft';
 
 export const CATEGORIES = ['Tins', 'Dry goods', 'Drinks', 'Spreads', 'Chilled', 'Supplies'];
 
@@ -449,6 +450,7 @@ function Confirm({ d }: { d: Draft }) {
   return (
     <div className="screen">
       <Top title={d.byHand ? 'Set the date' : 'Is this the date?'} onBack={back} />
+      {d.batchId && stickers?.on && <Suggested d={{ ...d, expiry: d.frozenOn ? useBy : date }} stickers={stickers} />}
       <div className="scroll pad">
         {d.batchId && <p style={{ fontWeight: 600, fontSize: 19 }}>{d.name}</p>}
         {photo}
@@ -545,6 +547,11 @@ export function DateEditor({ date, onChange }: { date: string; onChange: (d: str
 /** When someone last put this item in this place. */
 const addedAt = (b: Item) => (b.last_reason === 'added' ? b.last_at : b.created_at);
 
+function Suggested({ d, stickers }: { d: Draft; stickers: StickerSetting }) {
+  const o = stickerFor(d, stickers);
+  return <StickerBar setting={stickers} worn={o.sticker} suggested={o.suggested} date={d.expiry} note={noteFor(o, d.expiry)} onPick={(s) => chooseFor(d, stickers, s)} />;
+}
+
 function Quantity({ d }: { d: Draft }) {
   const go = useNavigate();
   const stickers = useStickers();
@@ -568,7 +575,6 @@ function Quantity({ d }: { d: Draft }) {
   const typing = all || !places.length;
   const ready = d.location.trim() && !busy;
   // Knowing the colour first helps decide where it goes, e.g. soonest dates at the front.
-  const { sticker } = stickerFor(d.expiry, stickers);
   return (
     <form
       className="screen"
@@ -581,12 +587,7 @@ function Quantity({ d }: { d: Draft }) {
       }}
     >
       <Top title={d.name || 'New item'} onBack={() => go(-1)} />
-      {sticker && (
-        <p className="band cond" role="status" style={{ background: sticker.bg, color: sticker.ink, fontSize: 21, padding: '10px 16px', justifyContent: 'space-between', flexWrap: 'wrap' }}>
-          <span>{sticker.name} sticker</span>
-          <span>{period(sticker.start, sticker.end)}</span>
-        </p>
-      )}
+      {stickers?.on && !d.dateWaiting && <Suggested d={d} stickers={stickers} />}
       <div className="scroll pad" style={{ gap: 14 }}>
         <div className="g2" style={{ marginTop: 14 }}>
           <Opt className="mid" on={!d.open} onClick={() => patch({ open: null })}>
@@ -678,7 +679,10 @@ function Added({ d }: { d: Draft }) {
   const offline = useOffline();
   const nextCheck = useLiveQuery(() => db.batches.filter((b) => b.date_state === 'check' && b.qty > 0).first(), []);
   if (!stickers) return <div className="screen" />;
-  const { sticker: s, why } = stickerFor(d.expiry, stickers);
+  const { sticker, suggested, why } = stickerFor(d, stickers);
+  // One that was already on it isn't news.
+  const s = why === 'on' ? null : sticker;
+  const usual = !!s && sameSticker(s, suggested);
   const where = d.batchId ? `Date saved` : `${d.open ? 'Open pack' : d.qty} added to ${d.location.trim()}`;
   const colour = s?.name.toLowerCase();
   const longest = Math.max(...(s?.name.split(/\s+/).map((w) => w.length) ?? [0]));
@@ -689,7 +693,8 @@ function Added({ d }: { d: Draft }) {
           <p style={{ fontSize: 22, fontWeight: 600 }}>Grab {d.qty === 1 || d.open ? `${/^[aeiou]/.test(colour!) ? 'an' : 'a'} ${colour} sticker` : `${d.qty} ${colour} stickers`}</p>
           <div className="cond pop">
             <b style={{ fontSize: longest > 9 ? 60 : longest > 7 ? 84 : longest > 5 ? 112 : longest > 4 ? 132 : 160 }}>{s.name}</b>
-            <span style={{ fontSize: 40, fontWeight: 700, marginTop: 10, lineHeight: 1.1 }}>{period(s.start, s.end)}</span>
+            {/* A colour's dates only mean something when it was picked for them. */}
+            {(usual || d.expiry) && <span style={{ fontSize: 40, fontWeight: 700, marginTop: 10, lineHeight: 1.1 }}>{usual ? period(suggested!.start, suggested!.end) : full(d.expiry!)}</span>}
           </div>
           <div className="item">
             <span style={{ width: 72, flex: 'none' }}>
@@ -726,7 +731,7 @@ function Added({ d }: { d: Draft }) {
               </span>
             </p>
           </div>
-          {stickers.on && (
+          {stickers.on && why !== 'chosen' && why !== 'freezer' && why !== 'on' && (
             <p style={{ fontSize: 20, fontWeight: 600 }}>
               {d.dateWaiting ? 'We’ll tell you the sticker colour once the date is read.' : why === 'too_far' ? 'This date is past your last sticker colour. Add more dates in Settings.' : why === 'gap' ? 'No sticker needed. You have no colour for this date.' : 'No sticker needed.'}
             </p>

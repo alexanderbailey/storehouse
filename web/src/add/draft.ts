@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from 'react';
 import { chooseSticker, type Sticker } from '../rules';
 import { today } from '../dates';
-import { afterOpening } from '../keep';
-import { commit, db, stickerOf, uuid, type Batch, type ExpiryType, type Left, type Product, type Reading, type StickerSetting, type What } from '../db';
+import { afterOpening, isFreezer } from '../keep';
+import { commit, db, sameSticker, stickerOf, uuid, type Batch, type ExpiryType, type Left, type Product, type Reading, type StickerSetting, type What } from '../db';
 
 /** The item being added, kept while moving between screens. */
 export type Draft = {
@@ -37,13 +37,17 @@ export type Draft = {
   /** The date it ended up with, when that isn't the printed one. */
   due: string | null;
   location: string;
+  /** Left out to go along with what's suggested. */
+  sticker?: Sticker | null;
+  /** The one already on it, when it's something in stock. */
+  wore: Sticker | null;
   saved: boolean;
 };
 
 const blank = (): Draft => ({
   barcode: null, name: '', size: '', category: '', photoId: null, labelWaiting: false, source: 'typed',
   expiry: null, type: 'best_before', frozenOn: null, frozenFor: 0, datePhotoId: null, dateWaiting: false, reading: null, byHand: false,
-  qty: 1, open: null, openedOn: null, within: null, due: null, location: '', saved: false,
+  qty: 1, open: null, openedOn: null, within: null, due: null, location: '', wore: null, saved: false,
 });
 
 let draft: Draft | null = null;
@@ -71,7 +75,7 @@ export const fromProduct = (p: Product): Partial<Draft> => ({
 export function draftFromBatch(b: Batch, p: Product): Partial<Draft> {
   const reading = b.date_reading ? (JSON.parse(b.date_reading) as Reading | null) : null;
   return {
-    ...fromProduct(p), batchId: b.id, qty: b.qty, location: b.location, datePhotoId: b.date_photo_id, ...afterReading(reading, b.expiry_type),
+    ...fromProduct(p), batchId: b.id, wore: stickerOf(b), sticker: stickerOf(b) ?? undefined, qty: b.qty, location: b.location, datePhotoId: b.date_photo_id, ...afterReading(reading, b.expiry_type),
   };
 }
 
@@ -83,11 +87,28 @@ export function afterReading(reading: Reading | null, type: ExpiryType = 'best_b
   return { reading, byHand: false, frozenOn: null, expiry: reading.sure ? reading.dates[0]! : null, type: reading.type ?? type, dateWaiting: false };
 }
 
-export type Outcome = { sticker: Sticker | null; why?: 'past' | 'too_far' | 'gap' };
-export function stickerFor(date: string | null, setting: StickerSetting | undefined): Outcome {
-  if (!date || !setting?.on) return { sticker: null };
+/** The colour the household's settings give a date. */
+export function suggest(date: string | null, setting: StickerSetting | undefined): { sticker: Sticker | null; why?: 'past' | 'too_far' | 'gap' | 'no_date' } {
+  if (!setting?.on) return { sticker: null };
+  if (!date) return { sticker: null, why: 'no_date' };
   const c = chooseSticker(setting.config, date, today());
   return c.status === 'ok' ? { sticker: c.sticker } : { sticker: null, why: c.status };
+}
+
+export type Outcome = { sticker: Sticker | null; suggested: Sticker | null; why?: 'on' | 'chosen' | 'freezer' | ReturnType<typeof suggest>['why'] };
+/** The sticker it will get: their choice if they made one, or else what's suggested. */
+export function stickerFor(d: Pick<Draft, 'expiry' | 'location' | 'sticker' | 'wore'>, setting: StickerSetting | undefined): Outcome {
+  const { sticker: suggested, why } = suggest(d.expiry, setting);
+  // Something already wearing one keeps it, even with stickers off for now.
+  if (d.wore && d.sticker && sameSticker(d.sticker, d.wore)) return { sticker: d.sticker, suggested, why: 'on' };
+  if (!setting?.on) return { sticker: null, suggested };
+  if (d.sticker !== undefined) return { sticker: d.sticker, suggested, why: 'chosen' };
+  if (isFreezer(d.location)) return { sticker: null, suggested, why: 'freezer' };
+  return { sticker: suggested, suggested, why };
+}
+export function chooseFor(d: Draft, setting: StickerSetting, s: Sticker | null) {
+  const usual = stickerFor({ ...d, sticker: undefined }, setting).sticker;
+  patch({ sticker: sameSticker(s, usual) ? undefined : s });
 }
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -100,7 +121,7 @@ export const knownProduct = async (d: Draft): Promise<Product | undefined> =>
     undefined;
 
 export async function save(d: Draft, setting: StickerSetting | undefined) {
-  const { sticker } = stickerFor(d.expiry, setting);
+  const { sticker } = stickerFor(d, setting);
   const worn = sticker && JSON.stringify(sticker);
   const date_state = d.dateWaiting ? 'waiting' : d.expiry ? 'set' : 'none';
   if (d.batchId) {
@@ -137,7 +158,7 @@ export async function save(d: Draft, setting: StickerSetting | undefined) {
     (await db.batches
       .where('product_id')
       .equals(product.id)
-      .filter((b) => b.qty > 0 && !b.open && !b.printed && (b.frozen_on ?? null) === d.frozenOn && b.date_state === date_state && b.expiry === d.expiry && (!d.expiry || b.expiry_type === d.type) && same(b.location, d.location) && stickerOf(b)?.bg === sticker?.bg)
+      .filter((b) => b.qty > 0 && !b.open && !b.printed && (b.frozen_on ?? null) === d.frozenOn && b.date_state === date_state && b.expiry === d.expiry && (!d.expiry || b.expiry_type === d.type) && same(b.location, d.location) && sameSticker(stickerOf(b), sticker))
       .first());
   const opened_on = d.open && d.within && !d.frozenOn ? (d.openedOn ?? today()) : null;
   const limit = opened_on && !d.dateWaiting ? afterOpening({ expiry: d.expiry, expiry_type: d.type, date_state }, opened_on, d.within!) : null;

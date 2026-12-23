@@ -34,6 +34,10 @@ test('freezing and defrosting', () => {
   // Opening it then can't give it longer.
   expect(afterOpening(thawed, on, 5)).toEqual({ expiry: '2026-12-24', expiry_type: 'use_by', date_state: 'set', printed: thawed.printed });
 });
+test('something homemade has no printed date to go back to', () => {
+  const chilli = item('2027-01-12', 'best_before', { frozen_on: '2026-10-12' });
+  expect(whenThawed(chilli, 1)).toMatchObject({ expiry: '2026-12-24', printed: '{"expiry":null,"type":"best_before"}', frozen_on: null });
+});
 test('changing part of an entry splits it, and undoing puts everything back', () => {
   const six = item('2026-12-24', 'use_by', { qty: 6, sticker: 's' });
   const some = change(six, 2, whenFrozen(six, 3), 'new');

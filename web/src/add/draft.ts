@@ -20,6 +20,10 @@ export type Draft = {
   message?: string;
   expiry: string | null;
   type: ExpiryType;
+  /** Set when it goes by the day it was frozen, as homemade things do. */
+  frozenOn: string | null;
+  /** Months to use it within, or 0 for no date. */
+  frozenFor: number;
   datePhotoId: string | null;
   dateWaiting: boolean;
   reading: Reading | null;
@@ -38,7 +42,7 @@ export type Draft = {
 
 const blank = (): Draft => ({
   barcode: null, name: '', size: '', category: '', photoId: null, labelWaiting: false, source: 'typed',
-  expiry: null, type: 'best_before', datePhotoId: null, dateWaiting: false, reading: null, byHand: false,
+  expiry: null, type: 'best_before', frozenOn: null, frozenFor: 0, datePhotoId: null, dateWaiting: false, reading: null, byHand: false,
   qty: 1, open: null, openedOn: null, within: null, due: null, location: '', saved: false,
 });
 
@@ -75,8 +79,8 @@ const endOfNextYear = () => `${Number(today().slice(0, 4)) + 1}-12-31`;
 
 /** What the date screen should start with, given what was read from the photo. */
 export function afterReading(reading: Reading | null, type: ExpiryType = 'best_before'): Partial<Draft> {
-  if (!reading?.dates.length) return { reading: null, byHand: true, expiry: endOfNextYear(), type, dateWaiting: false };
-  return { reading, byHand: false, expiry: reading.sure ? reading.dates[0]! : null, type: reading.type ?? type, dateWaiting: false };
+  if (!reading?.dates.length) return { reading: null, byHand: true, frozenOn: null, expiry: endOfNextYear(), type, dateWaiting: false };
+  return { reading, byHand: false, frozenOn: null, expiry: reading.sure ? reading.dates[0]! : null, type: reading.type ?? type, dateWaiting: false };
 }
 
 export type Outcome = { sticker: Sticker | null; why?: 'past' | 'too_far' | 'gap' };
@@ -102,8 +106,8 @@ export async function save(d: Draft, setting: StickerSetting | undefined) {
   if (d.batchId) {
     // It may have been opened while its date was still to be read.
     const b = await db.batches.get(d.batchId);
-    const fields = { expiry: d.expiry, expiry_type: d.type, date_state, printed: null } as const;
-    const limit = b?.open && b.opened_on && d.within ? afterOpening(fields, b.opened_on, d.within) : null;
+    const fields = { expiry: d.expiry, expiry_type: d.type, date_state, printed: null, ...(d.frozenOn && { frozen_on: d.frozenOn }) } as const;
+    const limit = b?.open && b.opened_on && d.within && !d.frozenOn ? afterOpening(fields, b.opened_on, d.within) : null;
     await commit({ kind: 'batch_edit', target: d.batchId, fields: { ...fields, ...limit, sticker: worn } });
     patch({ saved: true, due: limit?.printed ? limit.expiry : null });
     return;
@@ -133,9 +137,9 @@ export async function save(d: Draft, setting: StickerSetting | undefined) {
     (await db.batches
       .where('product_id')
       .equals(product.id)
-      .filter((b) => b.qty > 0 && !b.open && !b.printed && b.date_state === date_state && b.expiry === d.expiry && (!d.expiry || b.expiry_type === d.type) && same(b.location, d.location) && stickerOf(b)?.bg === sticker?.bg)
+      .filter((b) => b.qty > 0 && !b.open && !b.printed && (b.frozen_on ?? null) === d.frozenOn && b.date_state === date_state && b.expiry === d.expiry && (!d.expiry || b.expiry_type === d.type) && same(b.location, d.location) && stickerOf(b)?.bg === sticker?.bg)
       .first());
-  const opened_on = d.open && d.within ? (d.openedOn ?? today()) : null;
+  const opened_on = d.open && d.within && !d.frozenOn ? (d.openedOn ?? today()) : null;
   const limit = opened_on && !d.dateWaiting ? afterOpening({ expiry: d.expiry, expiry_type: d.type, date_state }, opened_on, d.within!) : null;
   if (twin) todo.push({ kind: 'batch_qty', target: twin.id, delta: d.qty, reason: 'added' });
   else
@@ -143,7 +147,7 @@ export async function save(d: Draft, setting: StickerSetting | undefined) {
       kind: 'batch_add',
       batch: {
         id: uuid(), product_id: product.id, location: d.location.trim(), qty: d.open ? 1 : d.qty, expiry: d.expiry, expiry_type: d.type, date_state, date_photo_id: d.datePhotoId, sticker: worn,
-        open: d.open, opened_on, ...limit,
+        open: d.open, opened_on, frozen_on: d.frozenOn, ...limit,
       },
     });
   await commit(...todo);

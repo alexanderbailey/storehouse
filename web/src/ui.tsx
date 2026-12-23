@@ -142,6 +142,14 @@ export function DateCell({ item }: { item: Item }) {
         </i>
       </span>
     );
+  if (!item.expiry && item.frozen_on)
+    return (
+      <span className="dt cond">
+        <i className="mut">Frozen</i>
+        <b>{dayMonth(item.frozen_on)}</b>
+        <i>{year(item.frozen_on)}</i>
+      </span>
+    );
   if (!item.expiry)
     return (
       <span className="dt cond">

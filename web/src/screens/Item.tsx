@@ -5,7 +5,7 @@ import { keepPhoto, stickerFor } from '../add/draft';
 import { fromFile, PhotoFile } from '../camera';
 import { daysUntil, full, period, relative, today } from '../dates';
 import { commit, stickerOf, uuid, type StickerSetting, type What } from '../db';
-import { afterOpening, change, dateKnown, printedOf } from '../keep';
+import { afterOpening, change, dateKnown, isFreezer, printedOf } from '../keep';
 import { HowMany, Icon, LEFT, nameOf, Opt, Photo, PickLeft, PickPlace, placesOf, sameText, Top, useItem, useItems, useStickers, type Item as Entry } from '../ui';
 import { canFreeze, canThaw } from './Freeze';
 import { Within } from './Within';
@@ -89,17 +89,17 @@ export function Item() {
           </div>
           <div className="card stack" style={{ gap: 4 }}>
             <span className="mut" style={{ fontSize: 16, fontWeight: 600 }}>
-              {item.expiry ? (item.expiry_type === 'use_by' ? 'Use by' : 'Best before') : 'Expiry'}
+              {item.expiry ? (item.expiry_type === 'use_by' ? 'Use by' : 'Best before') : item.frozen_on ? 'Frozen' : 'Expiry'}
             </span>
             <b className="cond" style={{ fontSize: 27, lineHeight: 1.08 }}>
-              {item.expiry ? full(item.expiry) : item.date_state === 'waiting' ? 'Waiting to be read' : item.date_state === 'check' ? 'Needs checking' : 'No date'}
+              {item.expiry ? full(item.expiry) : item.frozen_on ? full(item.frozen_on) : item.date_state === 'waiting' ? 'Waiting to be read' : item.date_state === 'check' ? 'Needs checking' : 'No date'}
             </b>
             {item.expiry && (
               <span style={{ fontSize: 17 }}>
                 {past ? 'Expired' : 'Expires'} {relative(item.expiry)}
               </span>
             )}
-            {item.frozen_on && <span style={{ fontSize: 17 }}>Frozen {full(item.frozen_on)}</span>}
+            {item.frozen_on && <span style={{ fontSize: 17 }}>{item.expiry ? `Frozen ${full(item.frozen_on)}` : relative(item.frozen_on)}</span>}
             {item.thawed_on && <span style={{ fontSize: 17 }}>Defrosted {full(item.thawed_on)}</span>}
             {printed?.expiry && (
               <span className="mut" style={{ fontSize: 16 }}>
@@ -239,7 +239,7 @@ function Move({ item, items }: { item: Entry; items: Entry[] }) {
     // The same thing with the same date and sticker already there: add to it, as adding stock does.
     const twin = items.find(
       (b) =>
-        !item.open && !b.open && !item.printed && !b.printed && b.id !== item.id && b.product_id === item.product_id && b.qty > 0 && sameText(b.location, dest) && b.date_state === item.date_state &&
+        !item.open && !b.open && !item.printed && !b.printed && (item.frozen_on ?? null) === (b.frozen_on ?? null) && b.id !== item.id && b.product_id === item.product_id && b.qty > 0 && sameText(b.location, dest) && b.date_state === item.date_state &&
         b.expiry === item.expiry && (!item.expiry || b.expiry_type === item.expiry_type) && stickerOf(b)?.bg === worn?.bg && stickerOf(b)?.start === worn?.start,
     );
     const todo: What[] = twin
@@ -286,7 +286,7 @@ export function EditItem() {
 function Form({ item, stickers }: { item: Entry; stickers: StickerSetting }) {
   const go = useNavigate();
   const p = item.product;
-  const [e, setE] = useState({ name: p.name, size: p.size, category: p.category, qty: String(item.qty), expiry: item.expiry ?? '', type: item.expiry_type, location: item.location, open: item.open ?? null });
+  const [e, setE] = useState({ name: p.name, size: p.size, category: p.category, qty: String(item.qty), expiry: item.expiry ?? '', type: item.expiry_type, location: item.location, open: item.open ?? null, frozen: item.frozen_on ?? '' });
   const set = (v: Partial<typeof e>) => setE({ ...e, ...v });
   const [photo, setPhoto] = useState(p.photo_id);
   const [photoProblem, setPhotoProblem] = useState('');
@@ -321,6 +321,7 @@ function Form({ item, stickers }: { item: Entry; stickers: StickerSetting }) {
       ...(e.open !== (item.open ?? null) && { open: e.open, ...(!e.open && { opened_on: null }) }),
       ...(dateChanged && { expiry: e.expiry || null, date_state: e.expiry ? ('set' as const) : ('none' as const), ...(!item.printed && { sticker: moved && JSON.stringify(moved) }), ...(!item.frozen_on && !item.thawed_on && { printed: null }) }),
       ...(sealed && afterOpening(item, today(), 0)),
+      ...((e.frozen || null) !== (item.frozen_on ?? null) && { frozen_on: e.frozen || null, ...(!e.frozen && item.printed && !dateChanged && afterOpening(item, today(), 0)) }),
     };
     if (Object.keys(batch).length) todo.push({ kind: 'batch_edit', target: item.id, fields: batch });
     if (qty !== item.qty) todo.push({ kind: 'batch_qty', target: item.id, delta: qty - item.qty, reason: qty ? 'corrected' : 'removed' });
@@ -379,6 +380,12 @@ function Form({ item, stickers }: { item: Entry; stickers: StickerSetting }) {
           Expiry date
           <input type="date" min="2000-01-01" max="2099-12-31" value={e.expiry} onChange={(x) => set({ expiry: x.target.value })} />
         </label>
+        {(item.frozen_on || isFreezer(e.location)) && (
+          <label className="fld">
+            Frozen on
+            <input type="date" min="2000-01-01" max={today()} value={e.frozen} onChange={(x) => set({ frozen: x.target.value })} />
+          </label>
+        )}
         <div className="g2">
           <Opt on={e.type === 'best_before'} onClick={() => set({ type: 'best_before' })}>
             Best before

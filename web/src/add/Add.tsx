@@ -7,7 +7,7 @@ import { Corners, fromFile, PhotoFile, snap, Torch, useCamera, View } from '../c
 import { addDays, addMonths, full, locale, period, relative, toDate, today } from '../dates';
 import { db, type Reading } from '../db';
 import { Icon, Opt, Photo, PickLeft, Top, useItems, useMe, useStickers, type Item } from '../ui';
-import { PickDays, PickOpened } from '../screens/Within';
+import { PickDays, PickMonths, PickOpened } from '../screens/Within';
 import { addedCount, afterReading, draftFromBatch, fromProduct, getDraft, keepPhoto, knownProduct, patch, resetCount, save, start, stickerFor, useDraft, type Draft } from './draft';
 
 export const CATEGORIES = ['Tins', 'Dry goods', 'Drinks', 'Spreads', 'Chilled', 'Supplies'];
@@ -367,7 +367,7 @@ function Expiry({ d }: { d: Draft }) {
           Set by hand
         </button>
         <button type="button" className="shut" aria-label="Take photo of the date" disabled={s.busy || cam.state !== 'live'} onClick={s.shoot} />
-        <button type="button" className="b" disabled={s.busy} onClick={() => (patch({ expiry: null, datePhotoId: null, dateWaiting: false, reading: null }), go('/add/quantity'))}>
+        <button type="button" className="b" disabled={s.busy} onClick={() => (patch({ expiry: null, frozenOn: null, datePhotoId: null, dateWaiting: false, reading: null }), go('/add/quantity'))}>
           No date
         </button>
       </div>
@@ -415,12 +415,14 @@ function Confirm({ d }: { d: Draft }) {
     setEditing(true);
   };
   async function finish(expiry: string | null) {
-    patch({ expiry, dateWaiting: false });
+    if (expiry && d.frozenOn) patch({ expiry: useBy, type: 'best_before', dateWaiting: false });
+    else patch({ expiry, frozenOn: null, dateWaiting: false });
     await next(go, stickers);
   }
+  const useBy = d.frozenOn && d.frozenFor ? addMonths(d.frozenOn, d.frozenFor) : null;
   const photo = d.datePhotoId && <Photo id={d.datePhotoId} alt="Your photo of the date" className="shot" height={150} />;
 
-  if (!d.expiry && d.reading)
+  if (!d.expiry && d.reading && !d.frozenOn)
     return (
       <div className="screen">
         <Top title="Which date is it?" onBack={back} />
@@ -440,7 +442,10 @@ function Confirm({ d }: { d: Draft }) {
         </div>
       </div>
     );
-  const date = d.expiry ?? afterReading(null).expiry!;
+  const date = d.frozenOn ?? d.expiry ?? afterReading(null).expiry!;
+  // Nothing was frozen in the future.
+  const set = (x: string) => patch(d.frozenOn ? { frozenOn: x > today() ? today() : x } : { expiry: x });
+  const kind = (type: Draft['type']) => patch({ type, frozenOn: null, expiry: d.frozenOn && d.byHand ? afterReading(null).expiry! : date });
   return (
     <div className="screen">
       <Top title={d.byHand ? 'Set the date' : 'Is this the date?'} onBack={back} />
@@ -451,11 +456,11 @@ function Confirm({ d }: { d: Draft }) {
         <div aria-live="polite">
           <h1 className="big">{full(date)}</h1>
           <p className="mut" style={{ fontSize: 20, marginTop: 4 }}>
-            {date < today() ? 'Expired' : 'Expires'} {relative(date)}
+            {d.frozenOn ? 'Frozen' : date < today() ? 'Expired' : 'Expires'} {relative(date)}
           </p>
         </div>
         {editing ? (
-          <DateEditor date={date} onChange={(expiry) => patch({ expiry })} />
+          <DateEditor date={date} onChange={set} />
         ) : (
           <button type="button" className="b b3" onClick={() => setEditing(true)}>
             <Icon name="pencil" />
@@ -463,16 +468,26 @@ function Confirm({ d }: { d: Draft }) {
           </button>
         )}
         <div className="stack">
-          <span style={{ fontWeight: 600 }}>What does the pack say?</span>
+          <span style={{ fontWeight: 600 }}>What kind of date is it?</span>
           <div className="g2">
-            <Opt on={d.type === 'best_before'} onClick={() => patch({ type: 'best_before' })}>
+            <Opt on={!d.frozenOn && d.type === 'best_before'} onClick={() => kind('best_before')}>
               Best before<small>About quality</small>
             </Opt>
-            <Opt on={d.type === 'use_by'} onClick={() => patch({ type: 'use_by' })}>
+            <Opt on={!d.frozenOn && d.type === 'use_by'} onClick={() => kind('use_by')}>
               Use by<small>About safety</small>
             </Opt>
           </div>
+          <Opt on={!!d.frozenOn} onClick={() => d.frozenOn || patch({ frozenOn: date > today() ? today() : date })}>
+            Frozen on<small>For homemade things</small>
+          </Opt>
         </div>
+        {d.frozenOn && (
+          <div className="stack">
+            <span style={{ fontWeight: 600 }}>Use it within</span>
+            <PickMonths months={d.frozenFor} onPick={(frozenFor) => patch({ frozenFor })} />
+            {useBy && <p className="mut">By {full(useBy)}</p>}
+          </div>
+        )}
       </div>
       <div className="foot">
         <button type="button" className="b b1 xl" onClick={() => void finish(date)}>
@@ -585,7 +600,7 @@ function Quantity({ d }: { d: Draft }) {
           <>
             <h2 style={{ fontSize: 26 }}>How much is left?</h2>
             <PickLeft left={d.open} onPick={(open) => patch({ open })} />
-            {limiting || d.within ? (
+            {d.frozenOn ? null : limiting || d.within ? (
               <>
                 <h2 style={{ fontSize: 26, marginTop: 10 }}>Once open, use within</h2>
                 <PickDays days={d.within} dated={!!d.expiry} onPick={(within) => patch({ within })} />
@@ -707,7 +722,7 @@ function Added({ d }: { d: Draft }) {
               {d.name || 'New item'}
               <br />
               <span className="mut" style={{ fontWeight: 500 }}>
-                {d.dateWaiting ? 'Date photo waiting to be read' : d.due ? `Use by ${full(d.due)}` : d.expiry ? `${d.type === 'use_by' ? 'Use by' : 'Best before'} ${full(d.expiry)}` : 'No expiry date'}
+                {d.dateWaiting ? 'Date photo waiting to be read' : d.due ? `Use by ${full(d.due)}` : d.expiry ? `${d.type === 'use_by' ? 'Use by' : 'Best before'} ${full(d.expiry)}` : d.frozenOn ? `Frozen ${full(d.frozenOn)}` : 'No expiry date'}
               </span>
             </p>
           </div>

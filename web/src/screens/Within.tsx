@@ -38,6 +38,17 @@ export function PickDays({ days, dated, onPick }: { days: number | null; dated: 
   );
 }
 
+/** Roughly how long something frozen stays nice. 0 is no date. */
+export const PickMonths = ({ months, onPick }: { months: number; onPick: (n: number) => void }) => (
+  <div className="g2">
+    {([[1, '1 month'], [3, '3 months'], [6, '6 months'], [0, 'No date']] as const).map(([k, label]) => (
+      <Opt key={k} className="mid" on={months === k} onClick={() => onPick(k)}>
+        {label}
+      </Opt>
+    ))}
+  </div>
+);
+
 export function PickOpened({ on, onPick }: { on: string; onPick: (d: string) => void }) {
   const yesterday = addDays(today(), -1);
   return (

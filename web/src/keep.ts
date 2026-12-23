@@ -2,14 +2,15 @@ import type { Batch, ExpiryType, NewBatch, What } from './db';
 import { addDays, addMonths, today } from './dates';
 
 /** Opening, freezing or defrosting something changes when it needs using. The date it had before is kept alongside. */
-type Dated = Pick<Batch, 'expiry' | 'expiry_type' | 'date_state'> & Partial<Pick<Batch, 'printed' | 'thawed_on'>>;
+type Dated = Pick<Batch, 'expiry' | 'expiry_type' | 'date_state'> & Partial<Pick<Batch, 'printed' | 'thawed_on' | 'frozen_on'>>;
 type Printed = { expiry: string | null; type: ExpiryType };
 type Dates = Pick<NewBatch, 'expiry' | 'expiry_type' | 'date_state' | 'printed'>;
 
 export const printedOf = (b: Partial<Pick<Batch, 'printed'>>): Printed | null => (b.printed ? JSON.parse(b.printed) : null);
 /** The date that decides its sticker, which never changes for the last few days or a spell in the freezer. */
 export const labelDate = (b: Dated) => (b.printed ? printedOf(b)!.expiry : b.expiry);
-const keep = (b: Dated) => b.printed ?? JSON.stringify({ expiry: b.expiry, type: b.expiry_type });
+// Homemade things only ever had the day they were frozen, so there's no printed date to keep.
+const keep = (b: Dated) => b.printed ?? JSON.stringify({ expiry: b.frozen_on ? null : b.expiry, type: b.expiry_type });
 const dates = ({ expiry, type }: Printed, printed: string | null): Dates => ({ expiry, expiry_type: type, date_state: expiry ? 'set' : 'none', printed });
 
 /** Dates still being read from a photo have to be settled first. */
@@ -51,3 +52,5 @@ export function change(b: Batch, n: number, fields: Partial<Omit<NewBatch, 'id' 
     back: [qty(id, -n), qty(b.id, n)],
   };
 }
+
+export const isFreezer = (place: string) => /freez/i.test(place);

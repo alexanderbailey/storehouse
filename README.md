@@ -33,6 +33,13 @@ Keeps track of what food and supplies you have, where they are, and what to use 
 
 ## Quick start
 
+**One person in the household needs some basic technical skills:** using a terminal, signing up for a hosting service, and handling passwords and API keys. An AI agent can do much of the work, but you'll look after the server. Everyone else just opens an invite link on their phone.
+
+You need somewhere to run it that stays on. Two extras can wait until later:
+
+- **An email service (SMTP)** sends sign-in codes. Without one, you look them up in the server log and pass them on.
+- **An AI API key** reads labels and dates from photos. Without one, you type them in.
+
 ### In the cloud, with an AI agent
 
 Give this to Claude Code, or any agent that can run commands on your computer:

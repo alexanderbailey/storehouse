@@ -43,6 +43,8 @@ When stickers are on:
 - Search, and filter by category, location, expiry or what's open (and by colour, if stickers are on)
 - "Use one" button to reduce the quantity
 - An open pack has its own entry, showing roughly how much is left: nearly full, about half or a little left. "Open one" takes it from the sealed ones, and things can be added already open
+- Opening something asks how many days it keeps, and remembers that for the product. The open pack then goes by that or the printed date, whichever comes first
+- "Freeze" swaps the date for a rough one months away, and "Defrost" gives it a use by of a day or so. The printed date is always kept, and none of this changes its sticker
 - Used-up items move to a history, where they can be quickly added again
 - Expired items stay in the list, clearly marked, until someone removes them
 
@@ -50,6 +52,7 @@ When stickers are on:
 
 - An "expiring soon" list in the app, plus push notifications
 - One alert per item: 3 days before a use by, 30 days before a best before. Both can be changed.
+- Opened and defrosted things only keep for days, so those alerts come the day before and on the day. Frozen things get a week at most
 - Sent together as one message in the morning
 - "Use by" and "best before" alerts are worded differently
 - On iPhone, push needs the app added to the home screen

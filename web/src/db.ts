@@ -9,6 +9,8 @@ export type Product = {
   category: string;
   photo_id: string | null;
   label_state: 'set' | 'waiting';
+  /** Days it keeps once opened. 0 is until the printed date; missing or null is not known yet. */
+  use_within?: number | null;
 };
 export type ExpiryType = 'best_before' | 'use_by';
 export type Reading = { dates: string[]; sure: boolean; reason: string; type: ExpiryType | null };
@@ -31,6 +33,10 @@ export type Batch = {
   open?: Left | null;
   /** The day it was opened, if that was recorded. */
   opened_on?: string | null;
+  /** The date it had before it was opened, frozen or defrosted. See keep.ts. */
+  printed?: string | null;
+  frozen_on?: string | null;
+  thawed_on?: string | null;
   created_at: number;
   last_reason: string;
   last_by: string;

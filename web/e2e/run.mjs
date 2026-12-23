@@ -399,6 +399,11 @@ try {
   const total = await a.page.locator('button.row').count();
   await lines('Clear honey').click();
   await a.tap('Open one');
+  // The first time, it asks how long it keeps. After that it knows.
+  await a.see('The packet usually says.');
+  await a.tap('Keep the printed date');
+  await a.see('That makes it 15 July 2028.');
+  await a.tap('Open it', true);
   await a.see('Opened one. It has its own line in your stock. 2 still sealed.');
   await a.shot('27b-opened');
   await a.tap('Undo');
@@ -463,6 +468,84 @@ try {
   await a.tap('All gone. Back to stock');
   await b.page.goto(URL);
   await b.see('Open, nearly full');
+
+  step('something opened in the fridge has to be used within days');
+  await typed(a, 'Houmous', '2027-01-04', { by: 'Use by', where: 'Fridge' });
+  await a.tap('One more');
+  await a.tap('Save 2 to Fridge');
+  await a.tap('Done');
+  await lines('Houmous').click();
+  await a.tap('Open one');
+  await a.tap('3 days');
+  await a.see('That makes it 25 December 2026.');
+  await a.shot('27h-within');
+  await a.tap('Open it', true);
+  await a.see('Opened one. Use by 25 December 2026.');
+  await a.page.goto(URL);
+  await lines('Houmous').filter({ hasText: '25 Dec' }).click();
+  await a.see('Expires in 3 days');
+  await a.see('Printed date 4 January 2027');
+  await a.shot('27i-opened-fridge');
+  // It turns out it was opened yesterday.
+  await a.tap('Change how long it keeps');
+  await a.tap('Yesterday');
+  await a.tap('Save', true);
+  await a.see('24 December 2026');
+  await a.see('Opened 21 December 2026');
+  // Closing it puts the printed date back, and it remembers 3 days for next time.
+  await a.tap('Edit');
+  await a.tap('Sealed');
+  await a.tap('Save changes');
+  await a.see('4 January 2027');
+  assert.equal(await a.page.getByText('Printed date').count(), 0);
+  await a.tap('Open it');
+  await a.see('That makes it 25 December 2026.');
+  await a.page.getByRole('dialog').getByRole('button', { name: 'Open it' }).click();
+  await a.see('Opened. Use by 25 December 2026.');
+  await a.tap('Undo');
+  await a.see('Expires in 13 days');
+  // Added when it's already open. It knows the days here too.
+  await typed(a, 'Houmous', '2027-01-06', { by: 'Use by' });
+  await a.tap('Already open');
+  await a.see('When was it opened?');
+  await a.tap('Yesterday');
+  await a.shot('27j-add-open-fridge');
+  await a.tap('Save open pack to Fridge');
+  await a.see('Use by 24 December 2026');
+
+  step('freeze some, then defrost it');
+  await a.page.goto(URL);
+  await lines('Houmous').filter({ hasText: '4 Jan' }).first().click();
+  await a.tap('Freeze it');
+  await a.see('Use it within');
+  await a.shot('27k-freeze');
+  await a.page.getByLabel(/somewhere new/).fill('Kitchen freezer');
+  await a.tap('Freeze it in Kitchen freezer');
+  await a.see('Frozen.');
+  await a.see('22 March 2027');
+  await a.see('Frozen 22 December 2026');
+  await a.shot('27l-frozen');
+  await a.tap('Undo');
+  await a.see('Expires in 13 days');
+  await a.tap('Freeze it');
+  await a.page.getByLabel(/somewhere new/).fill('Kitchen freezer');
+  await a.tap('Freeze it in Kitchen freezer');
+  await a.tap('Defrost it');
+  await a.shot('27m-defrost');
+  await a.tap('Defrost it in Fridge');
+  await a.see('Defrosting.');
+  await a.see('23 December 2026');
+  await a.see('Expires tomorrow');
+  assert.equal(await a.page.getByRole('button', { name: /^(Freeze|Defrost)/ }).count(), 0, 'not frozen twice');
+  // Finish what's left, so the steps below find what they expect.
+  for (let left = 3; left; left--) {
+    await a.page.goto(URL);
+    await lines('Houmous').first().waitFor();
+    assert.equal(await lines('Houmous').count(), left);
+    await lines('Houmous').first().click();
+    await a.tap(/^(All gone|Use the last one)$/);
+    await a.tap('All gone. Back to stock');
+  }
 
   step('move some of something to another place, then put it back');
   await a.page.goto(URL);

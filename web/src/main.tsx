@@ -19,6 +19,7 @@ import { loadRules } from './rules';
 import { Apps } from './screens/Apps';
 import { Colours, EditColour } from './screens/Colours';
 import { Connect } from './screens/Connect';
+import { Freeze } from './screens/Freeze';
 import { History } from './screens/History';
 import { EditItem, Item, MoveItem } from './screens/Item';
 import { Invite, Settings } from './screens/Settings';
@@ -54,6 +55,8 @@ function Inside({ me, out, ready, chosen, synced }: { me?: Me; out: boolean; rea
       <Route path="/item/:id" element={<Item />} />
       <Route path="/item/:id/edit" element={<EditItem />} />
       <Route path="/item/:id/move" element={<MoveItem />} />
+      <Route path="/item/:id/freeze" element={<Freeze />} />
+      <Route path="/item/:id/defrost" element={<Freeze thaw />} />
       <Route path="/expiring" element={<Soon />} />
       <Route path="/history" element={<History />} />
       <Route path="/settings" element={<Settings />} />

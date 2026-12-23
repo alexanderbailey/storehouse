@@ -1,34 +1,38 @@
-import { useLiveQuery } from 'dexie-react-hooks';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
 import { CATEGORIES } from '../add/Add';
 import { keepPhoto, stickerFor } from '../add/draft';
 import { fromFile, PhotoFile } from '../camera';
 import { daysUntil, full, period, relative, today } from '../dates';
-import { commit, db, stickerOf, uuid, type StickerSetting, type What } from '../db';
-import { Icon, LEFT, nameOf, Opt, Photo, PickLeft, Top, useItems, useStickers, type Item as Entry } from '../ui';
+import { commit, stickerOf, uuid, type StickerSetting, type What } from '../db';
+import { afterOpening, change, dateKnown, printedOf } from '../keep';
+import { HowMany, Icon, LEFT, nameOf, Opt, Photo, PickLeft, PickPlace, placesOf, sameText, Top, useItem, useItems, useStickers, type Item as Entry } from '../ui';
+import { canFreeze, canThaw } from './Freeze';
+import { Within } from './Within';
 
-function useItem() {
-  const { id } = useParams();
-  return useLiveQuery(async (): Promise<Entry | null> => {
-    const b = await db.batches.get(id!);
-    const product = b && (await db.products.get(b.product_id));
-    return b && product ? { ...b, product } : null;
-  }, [id]);
-}
+type Told = { said: string; back: What[] };
+let told: { id: string; note: Told } | null = null;
+/** Something to say, with an Undo, once this item is showing again. */
+export const tell = (id: string, note: Told) => void (told = { id, note });
 
 export function Item() {
   const go = useNavigate();
   const item = useItem();
   const stickers = useStickers();
-  const [undo, setUndo] = useState<{ said: string; back: What[] } | null>(null);
+  const { id } = useParams();
+  const [undo, setUndo] = useState<Told | null>(() => (told?.id === id ? told!.note : null));
+  useEffect(() => void (told = null), []);
+  const [asking, setAsking] = useState(false);
   if (item === undefined || !stickers) return <div className="screen" />;
   if (!item) return <Navigate to="/" replace />;
   const { product: p } = item;
   const s = stickers.on ? stickerOf(item) : null;
   const past = !!item.expiry && daysUntil(item.expiry) < 0;
   const reason = past && item.expiry_type === 'use_by' ? 'thrown' : 'used';
-  const canOpen = !item.open && item.qty > 0 && reason === 'used' && (item.qty === 1 || item.date_state === 'set' || item.date_state === 'none');
+  const canOpen = !item.open && item.qty > 0 && reason === 'used' && (item.qty === 1 || dateKnown(item));
+  // Frozen things keep either way, and a date still to be read is dealt with once it has been.
+  const limited = dateKnown(item) && !item.frozen_on;
+  const printed = printedOf(item);
   const take = async () => {
     // An open pack goes all at once, whatever was left.
     const n = item.open ? item.qty : 1;
@@ -36,22 +40,18 @@ export function Item() {
     const said = item.open ? (reason === 'thrown' ? 'Threw it away.' : 'All used up.') : `${reason === 'thrown' ? 'Threw one away.' : 'Used one.'} ${item.qty - 1} left.`;
     setUndo({ said, back: [{ kind: 'batch_qty', target: item.id, delta: n, reason: 'undone' }] });
   };
-  const openOne = async () => {
-    const opened = { open: 'most' as const, opened_on: today() };
-    if (item.qty === 1) {
-      await commit({ kind: 'batch_edit', target: item.id, fields: opened });
-      return setUndo({ said: 'Opened.', back: [{ kind: 'batch_edit', target: item.id, fields: { open: null, opened_on: null } }] });
-    }
-    const id = uuid();
-    const { product_id, location, expiry, expiry_type, date_state, date_photo_id, sticker } = item;
-    await commit(
-      { kind: 'batch_qty', target: item.id, delta: -1, reason: 'moved' },
-      { kind: 'batch_add', reason: 'moved', batch: { id, product_id, location, qty: 1, expiry, expiry_type, date_state, date_photo_id, sticker, ...opened } },
-    );
-    setUndo({
-      said: `Opened one. It has its own line in your stock. ${item.qty - 1} still sealed.`,
-      back: [{ kind: 'batch_qty', target: id, delta: -1, reason: 'moved' }, { kind: 'batch_qty', target: item.id, delta: 1, reason: 'moved' }],
-    });
+  const openOne = async (days: number | null) => {
+    setAsking(false);
+    const limit = days === null ? null : afterOpening(item, today(), days);
+    const { todo, back } = change(item, 1, { open: 'most', opened_on: today(), ...limit }, uuid());
+    await commit(...todo, ...remember(days));
+    const by = days && limit?.expiry ? ` ${limit.expiry_type === 'use_by' ? 'Use by' : 'Best before'} ${full(limit.expiry)}.` : '';
+    setUndo({ said: item.qty === 1 ? `Opened.${by}` : `Opened one.${by} It has its own line in your stock. ${item.qty - 1} still sealed.`, back });
+  };
+  const remember = (days: number | null): What[] => (days === null || days === p.use_within ? [] : [{ kind: 'product_edit', target: p.id, fields: { use_within: days } }]);
+  const setWithin = async (days: number, on: string) => {
+    setAsking(false);
+    await commit({ kind: 'batch_edit', target: item.id, fields: { opened_on: on, ...afterOpening(item, on, days) } }, ...remember(days));
   };
   return (
     <div className="screen">
@@ -99,6 +99,13 @@ export function Item() {
                 {past ? 'Expired' : 'Expires'} {relative(item.expiry)}
               </span>
             )}
+            {item.frozen_on && <span style={{ fontSize: 17 }}>Frozen {full(item.frozen_on)}</span>}
+            {item.thawed_on && <span style={{ fontSize: 17 }}>Defrosted {full(item.thawed_on)}</span>}
+            {printed?.expiry && (
+              <span className="mut" style={{ fontSize: 16 }}>
+                Printed date {full(printed.expiry)}
+              </span>
+            )}
           </div>
         </div>
         {item.open && item.qty > 0 && (
@@ -106,6 +113,11 @@ export function Item() {
             <span style={{ fontWeight: 600 }}>How much is left?</span>
             <PickLeft left={item.open} onPick={(open) => open !== item.open && void commit({ kind: 'batch_edit', target: item.id, fields: { open } })} />
             {item.opened_on && <p className="mut">Opened {full(item.opened_on)}</p>}
+            {limited && !item.thawed_on && (
+              <button type="button" className="b b3" style={{ minHeight: 52, fontSize: 18 }} onClick={() => setAsking(true)}>
+                {printed ? 'Change how long it keeps' : 'Set how long it keeps'}
+              </button>
+            )}
           </div>
         )}
         {item.date_state === 'check' && (
@@ -129,12 +141,18 @@ export function Item() {
             </button>
           )}
         </div>
+        {(canFreeze(item) || canThaw(item)) && (
+          <button type="button" className="b b3" onClick={() => go(`/item/${item.id}/${canThaw(item) ? 'defrost' : 'freeze'}`)}>
+            <Icon name="snow" />
+            {canThaw(item) ? 'Defrost' : 'Freeze'} {item.qty === 1 ? 'it' : 'some'}
+          </button>
+        )}
       </div>
       {undo && (
         <div className="note" role="status">
           <Icon name="tick" />
           <span>
-{undo.said}
+            {undo.said}
           </span>
           <button type="button" className="link" onClick={() => (void commit(...undo.back), setUndo(null))}>
             Undo
@@ -143,7 +161,7 @@ export function Item() {
       )}
       <div className="foot">
         {canOpen && (
-          <button type="button" className="b b2" onClick={() => void openOne()}>
+          <button type="button" className="b b2" onClick={() => (!limited || p.use_within === 0 ? void openOne(null) : setAsking(true))}>
             {item.qty === 1 ? 'Open it' : 'Open one'}
           </button>
         )}
@@ -157,6 +175,16 @@ export function Item() {
           </button>
         )}
       </div>
+      {asking && (
+        <Within
+          days={p.use_within ?? null}
+          dated={!!(printed ?? item).expiry}
+          opened={item.open ? (item.opened_on ?? today()) : undefined}
+          due={(days, on) => afterOpening(item, on, days).expiry}
+          onSave={(days, on) => void (item.open ? setWithin(days, on) : openOne(days))}
+          onClose={() => setAsking(false)}
+        />
+      )}
     </div>
   );
 }
@@ -166,7 +194,7 @@ export function Item() {
  * that one of the colours now covers. Stickers already on the shelf are never changed for you.
  */
 function NeedsSticker({ item, stickers }: { item: Entry; stickers: StickerSetting }) {
-  const due = item.date_state === 'set' ? stickerFor(item.expiry, stickers).sticker : null;
+  const due = item.date_state === 'set' && !item.printed ? stickerFor(item.expiry, stickers).sticker : null;
   if (!due) return null;
   const colour = due.name.toLowerCase();
   return (
@@ -191,8 +219,6 @@ export function MoveItem() {
   return item && item.qty > 0 ? <Move item={item} items={items} /> : <Navigate to="/" replace />;
 }
 
-const sameText = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-
 /** Takes some or all of an entry to another place, keeping its date and sticker. */
 function Move({ item, items }: { item: Entry; items: Entry[] }) {
   const go = useNavigate();
@@ -201,9 +227,7 @@ function Move({ item, items }: { item: Entry; items: Entry[] }) {
   const [n, setN] = useState(canSplit ? Math.min(1, item.qty) : item.qty);
   const [to, setTo] = useState('');
   const [busy, setBusy] = useState(false);
-  const places = [...new Set(items.map((b) => b.location.trim()))]
-    .filter((l) => l && !sameText(l, item.location))
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const places = placesOf(items).filter((l) => !sameText(l, item.location));
   const dest = to.trim();
   const all = n === item.qty;
   const ready = !!dest && !sameText(dest, item.location) && !busy;
@@ -215,32 +239,18 @@ function Move({ item, items }: { item: Entry; items: Entry[] }) {
     // The same thing with the same date and sticker already there: add to it, as adding stock does.
     const twin = items.find(
       (b) =>
-        !item.open && !b.open && b.id !== item.id && b.product_id === item.product_id && b.qty > 0 && sameText(b.location, dest) && b.date_state === item.date_state &&
+        !item.open && !b.open && !item.printed && !b.printed && b.id !== item.id && b.product_id === item.product_id && b.qty > 0 && sameText(b.location, dest) && b.date_state === item.date_state &&
         b.expiry === item.expiry && (!item.expiry || b.expiry_type === item.expiry_type) && stickerOf(b)?.bg === worn?.bg && stickerOf(b)?.start === worn?.start,
     );
-    const todo: What[] = [];
-    if (all && !twin) todo.push({ kind: 'batch_edit', target: item.id, fields: { location: dest } });
-    else {
-      todo.push({ kind: 'batch_qty', target: item.id, delta: -n, reason: 'moved' });
-      if (twin) todo.push({ kind: 'batch_qty', target: twin.id, delta: n, reason: 'moved' });
-      else
-        todo.push({
-          kind: 'batch_add',
-          reason: 'moved',
-          batch: {
-            id: uuid(), product_id: item.product_id, location: dest, qty: n, expiry: item.expiry, expiry_type: item.expiry_type,
-            date_state: item.date_state, date_photo_id: item.date_photo_id, sticker: item.sticker,
-            open: item.open ?? null, opened_on: item.opened_on ?? null,
-          },
-        });
-    }
+    const todo: What[] = twin
+      ? [{ kind: 'batch_qty', target: item.id, delta: -n, reason: 'moved' }, { kind: 'batch_qty', target: twin.id, delta: n, reason: 'moved' }]
+      : change(item, n, { location: dest }, uuid()).todo;
     await commit(...todo);
     // Everything went onto another entry, so show that one instead of an empty one.
     if (all && twin) go(`/item/${twin.id}`, { replace: true });
     else go(-1);
   }
 
-  const quick = [...new Set([1, 2, 3].filter((k) => k < item.qty).concat(item.qty))];
   return (
     <form className="screen" onSubmit={(e) => (e.preventDefault(), void move())}>
       <Top title={`Move ${nameOf(item.product)}`} icon="cross" backLabel="Cancel" onBack={() => go(-1)} />
@@ -250,45 +260,12 @@ function Move({ item, items }: { item: Entry; items: Entry[] }) {
         </p>
         <h2 style={{ fontSize: 26 }}>How many?</h2>
         {canSplit ? (
-          <>
-            <div className="step huge">
-              <button type="button" aria-label="One fewer" onClick={() => setN(Math.max(1, n - 1))}>
-                <Icon name="minus" large />
-              </button>
-              <b className="cond" aria-live="polite">
-                {n}
-              </b>
-              <button type="button" aria-label="One more" onClick={() => setN(Math.min(item.qty, n + 1))}>
-                <Icon name="plus" large />
-              </button>
-            </div>
-            {item.qty > 1 && (
-              <div className="g4">
-                {quick.map((k) => (
-                  <Opt key={k} className="mid" on={n === k} onClick={() => setN(k)}>
-                    <span style={{ fontSize: 20 }}>{k === item.qty ? `All ${k}` : k}</span>
-                  </Opt>
-                ))}
-              </div>
-            )}
-          </>
+          <HowMany n={n} max={item.qty} onChange={setN} />
         ) : (
           <p style={{ fontSize: 19 }}>All {item.qty}. Check the date first if you want to move only some.</p>
         )}
         <h2 style={{ fontSize: 26, marginTop: 10 }}>Where to?</h2>
-        {places.length > 0 && (
-          <div className="g2">
-            {places.map((p) => (
-              <Opt key={p} on={sameText(dest, p)} onClick={() => setTo(p)}>
-                {p}
-              </Opt>
-            ))}
-          </div>
-        )}
-        <label className="fld">
-          {places.length ? 'Or somewhere new' : 'Name the place'}
-          <input type="text" maxLength={60} value={places.some((p) => sameText(p, dest)) ? '' : to} onChange={(e) => setTo(e.target.value)} placeholder="Such as Garage rack A" autoCapitalize="sentences" />
-        </label>
+        <PickPlace places={places} to={to} onPick={setTo} placeholder="Such as Garage rack A" />
       </div>
       <div className="foot">
         <button type="submit" className="b b1 xl" disabled={!ready}>
@@ -336,11 +313,14 @@ function Form({ item, stickers }: { item: Entry; stickers: StickerSetting }) {
       ...(photo !== p.photo_id && { photo_id: photo }),
     };
     if (Object.keys(product).length) todo.push({ kind: 'product_edit', target: p.id, fields: product });
+    // Closing it again puts back the date it had before it was opened.
+    const sealed = !!item.open && !e.open && !!item.printed && !item.frozen_on && !item.thawed_on && !dateChanged;
     const batch = {
       ...(e.location.trim() && e.location.trim() !== item.location && { location: e.location.trim() }),
       ...(e.type !== item.expiry_type && { expiry_type: e.type }),
       ...(e.open !== (item.open ?? null) && { open: e.open, ...(!e.open && { opened_on: null }) }),
-      ...(dateChanged && { expiry: e.expiry || null, date_state: e.expiry ? ('set' as const) : ('none' as const), sticker: moved && JSON.stringify(moved) }),
+      ...(dateChanged && { expiry: e.expiry || null, date_state: e.expiry ? ('set' as const) : ('none' as const), ...(!item.printed && { sticker: moved && JSON.stringify(moved) }), ...(!item.frozen_on && !item.thawed_on && { printed: null }) }),
+      ...(sealed && afterOpening(item, today(), 0)),
     };
     if (Object.keys(batch).length) todo.push({ kind: 'batch_edit', target: item.id, fields: batch });
     if (qty !== item.qty) todo.push({ kind: 'batch_qty', target: item.id, delta: qty - item.qty, reason: qty ? 'corrected' : 'removed' });
@@ -407,7 +387,7 @@ function Form({ item, stickers }: { item: Entry; stickers: StickerSetting }) {
             Use by
           </Opt>
         </div>
-        {stickers.on && dateChanged && (moved?.bg !== old?.bg || moved?.start !== old?.start) && (
+        {stickers.on && dateChanged && !item.printed && (moved?.bg !== old?.bg || moved?.start !== old?.start) && (
           <p role="status" style={{ fontWeight: 600 }}>
             {moved ? `This will need ${/^[aeiou]/i.test(moved.name) ? 'an' : 'a'} ${moved.name.toLowerCase()} sticker instead.` : 'This won’t need a sticker any more.'}
           </p>

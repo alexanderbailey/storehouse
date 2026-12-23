@@ -7,7 +7,8 @@ import { Corners, fromFile, PhotoFile, snap, Torch, useCamera, View } from '../c
 import { addDays, addMonths, full, locale, period, relative, toDate, today } from '../dates';
 import { db, type Reading } from '../db';
 import { Icon, Opt, Photo, PickLeft, Top, useItems, useMe, useStickers, type Item } from '../ui';
-import { addedCount, afterReading, draftFromBatch, fromProduct, getDraft, keepPhoto, patch, resetCount, save, start, stickerFor, useDraft, type Draft } from './draft';
+import { PickDays, PickOpened } from '../screens/Within';
+import { addedCount, afterReading, draftFromBatch, fromProduct, getDraft, keepPhoto, knownProduct, patch, resetCount, save, start, stickerFor, useDraft, type Draft } from './draft';
 
 export const CATEGORIES = ['Tins', 'Dry goods', 'Drinks', 'Spreads', 'Chilled', 'Supplies'];
 
@@ -535,6 +536,8 @@ function Quantity({ d }: { d: Draft }) {
   const items = useItems();
   const used = useItems(false);
   const [all, setAll] = useState(false);
+  // Bags from the freezer don't need this, so it stays out of the way until asked for.
+  const [limiting, setLimiting] = useState(false);
   const [busy, setBusy] = useState(false);
   const places = [...new Set([...(items ?? []), ...(used ?? [])].sort((a, b) => addedAt(b) - addedAt(a)).map((b) => b.location))];
   const loaded = !!items && !!used;
@@ -542,6 +545,10 @@ function Quantity({ d }: { d: Draft }) {
   useEffect(() => {
     if (loaded && !getDraft()?.location && first) patch({ location: first });
   }, [loaded, first]);
+  // Something typed in may be a thing we've had before, and know how long it keeps.
+  useEffect(() => {
+    if (d.within === null) void knownProduct(d).then((p) => p?.use_within != null && getDraft()?.within === null && patch({ within: p.use_within }));
+  }, []);
   if (!loaded) return <div className="screen" />;
   const typing = all || !places.length;
   const ready = d.location.trim() && !busy;
@@ -578,6 +585,22 @@ function Quantity({ d }: { d: Draft }) {
           <>
             <h2 style={{ fontSize: 26 }}>How much is left?</h2>
             <PickLeft left={d.open} onPick={(open) => patch({ open })} />
+            {limiting || d.within ? (
+              <>
+                <h2 style={{ fontSize: 26, marginTop: 10 }}>Once open, use within</h2>
+                <PickDays days={d.within} dated={!!d.expiry} onPick={(within) => patch({ within })} />
+                {!!d.within && (
+                  <>
+                    <h2 style={{ fontSize: 26, marginTop: 10 }}>When was it opened?</h2>
+                    <PickOpened on={d.openedOn ?? today()} onPick={(openedOn) => patch({ openedOn })} />
+                  </>
+                )}
+              </>
+            ) : (
+              <button type="button" className="b b3" onClick={() => setLimiting(true)}>
+                Set how long it keeps
+              </button>
+            )}
           </>
         ) : (
           <>
@@ -661,6 +684,12 @@ function Added({ d }: { d: Draft }) {
               {d.name || 'New item'}
               <br />
               {where}
+              {d.due && (
+                <>
+                  <br />
+                  Use by {full(d.due)}
+                </>
+              )}
             </p>
           </div>
         </div>
@@ -678,7 +707,7 @@ function Added({ d }: { d: Draft }) {
               {d.name || 'New item'}
               <br />
               <span className="mut" style={{ fontWeight: 500 }}>
-                {d.dateWaiting ? 'Date photo waiting to be read' : d.expiry ? `${d.type === 'use_by' ? 'Use by' : 'Best before'} ${full(d.expiry)}` : 'No expiry date'}
+                {d.dateWaiting ? 'Date photo waiting to be read' : d.due ? `Use by ${full(d.due)}` : d.expiry ? `${d.type === 'use_by' ? 'Use by' : 'Best before'} ${full(d.expiry)}` : 'No expiry date'}
               </span>
             </p>
           </div>

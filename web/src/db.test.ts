@@ -24,3 +24,11 @@ test('your own change is never counted twice', async () => {
   expect((await db.batches.get('b'))!.qty).toBe(4);
   expect(await db.outbox.count()).toBe(0);
 });
+test('a used-up entry loses its date photo here once the server has dropped it', async () => {
+  const blob = new Blob(['x']);
+  await db.photos.bulkAdd([{ id: 'old', blob, sent: 1 }, { id: 'other', blob, sent: 1 }]);
+  await commit({ kind: 'product_add', product }, { kind: 'batch_add', batch: { ...batch, date_photo_id: 'old' } }, { kind: 'batch_qty', target: 'b', delta: -6, reason: 'used' });
+  const server = { ...(await db.batches.get('b'))!, date_photo_id: null };
+  await absorb({ cursor: 3, products: [], batches: [server], settings: {}, rejected: [] }, await seqs());
+  expect(await db.photos.toCollection().primaryKeys()).toEqual(['other']);
+});

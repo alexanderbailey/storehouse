@@ -14,7 +14,7 @@ use crate::{
     App, ai,
     auth::User,
     error::{Error, Result},
-    now,
+    now, sync,
 };
 
 pub const MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -140,6 +140,48 @@ pub async fn backfill(app: App) {
     if made + failed > 0 {
         tracing::info!("made {made} small photo copies, {failed} couldn't be made");
     }
+}
+
+/// How long a photo is kept once nothing needs it. Long enough to undo a mistake, and for a phone
+/// that sent a photo and then lost its connection to say which item it belongs to.
+const KEEP_UNUSED: i64 = 30 * 24 * 60 * 60_000;
+
+/// Deletes photos nothing needs any more: the dates of used-up entries, product photos that were
+/// replaced, and any taken for items that were never saved. A product's own photo stays, because
+/// History shows it and it's used again the next time the product is added.
+pub async fn tidy(app: &App) -> Result<()> {
+    let cutoff = now() - KEEP_UNUSED;
+    // Nothing can start using a photo while this is open.
+    let mut tx = app.db.begin_with("BEGIN IMMEDIATE").await?;
+    // When only some of an entry is moved, both parts share a photo, so every entry has to be finished with it.
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM photos WHERE created_at < ?
+         AND id NOT IN (SELECT photo_id FROM products WHERE photo_id IS NOT NULL)
+         AND id NOT IN (SELECT date_photo_id FROM batches WHERE date_photo_id IS NOT NULL AND (qty > 0 OR last_at >= ?))
+         LIMIT 500",
+    )
+    .bind(cutoff)
+    .bind(cutoff)
+    .fetch_all(&mut *tx)
+    .await?;
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let rev = sync::next_rev(&mut tx).await?;
+    for id in &ids {
+        // Files go first: if this is interrupted, the photo is still listed and gets another try.
+        for file in [path(app, id), thumb_path(app, id)] {
+            match tokio::fs::remove_file(file).await {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+        }
+        sqlx::query("UPDATE batches SET date_photo_id = NULL, rev = ? WHERE date_photo_id = ?").bind(rev).bind(id).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM photos WHERE id = ?").bind(id).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    tracing::info!("Deleted {} photos that aren't needed any more", ids.len());
+    Ok(())
 }
 
 pub async fn load(app: &App, id: &str) -> Result<(String, Vec<u8>)> {

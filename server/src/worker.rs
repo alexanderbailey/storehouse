@@ -1,5 +1,5 @@
 //! Reads photos that were taken offline, once they reach the server.
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -10,9 +10,17 @@ use crate::{
 };
 
 const MAX_TRIES: i64 = 6;
+const TIDY_EVERY: Duration = Duration::from_secs(60 * 60);
 
 pub async fn run(app: App) {
+    let mut tidied: Option<Instant> = None;
     loop {
+        if tidied.is_none_or(|t| t.elapsed() >= TIDY_EVERY) {
+            tidied = Some(Instant::now());
+            if let Err(e) = photos::tidy(&app).await {
+                tracing::error!("Couldn't delete old photos: {e:?}");
+            }
+        }
         if let Err(e) = tick(&app).await {
             tracing::error!("Background work failed: {e:?}");
         }

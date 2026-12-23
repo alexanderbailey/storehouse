@@ -113,7 +113,7 @@ const targetOf = (c: Change) =>
 
 /** Takes in the server's rows, then puts back any changes it hasn't seen yet. */
 export async function absorb(reply: SyncReply, sent: number[]) {
-  await db.transaction('rw', db.products, db.batches, db.settings, db.outbox, db.kv, async () => {
+  await db.transaction('rw', [db.products, db.batches, db.settings, db.outbox, db.photos, db.kv], async () => {
     await db.outbox.bulkDelete(sent);
     if (reply.rejected.length) {
       // The server disagreed with something we'd already shown, so start from its copy.
@@ -123,6 +123,10 @@ export async function absorb(reply: SyncReply, sent: number[]) {
       return;
     }
     await db.products.bulkPut(reply.products);
+    // The server drops a used-up entry's date photo after a while, so this phone's copy goes too.
+    const had = await db.batches.bulkGet(reply.batches.map((b) => b.id));
+    const dropped = reply.batches.flatMap((b, i) => (b.qty === 0 && !b.date_photo_id && had[i]?.date_photo_id) || []);
+    if (dropped.length) await db.photos.where('id').anyOf(dropped).and((p) => p.sent === 1).delete();
     await db.batches.bulkPut(reply.batches);
     await db.settings.bulkPut(Object.entries(reply.settings).map(([key, value]) => ({ key, value })));
     await db.kv.put({ key: 'cursor', value: reply.cursor });

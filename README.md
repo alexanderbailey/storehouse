@@ -14,13 +14,17 @@
 
 Keeps track of what food and supplies you have, where they are, and what to use first. It's a web app you add to your phone's home screen, shared by one household, that you host yourself.
 
-<!-- Screenshots: add these three files to docs/assets, then remove this line and the closing one.
 <p align="center">
-  <img src="docs/assets/stock.png" alt="Everything in stock, with sticker colours" width="250">
-  <img src="docs/assets/add.png" alt="Adding an item by scanning it" width="250">
-  <img src="docs/assets/expiring.png" alt="What to use first" width="250">
+  <img src="docs/assets/stock.png" alt="Everything in stock, soonest expiry first" width="250">
+  <img src="docs/assets/date.png" alt="Photographing the date on a tin" width="250">
+  <img src="docs/assets/sticker.png" alt="Which colour of sticker to put on it" width="250">
 </p>
--->
+
+<p align="center">
+  <img src="docs/assets/item.png" alt="One item, with its photo, date, sticker and place" width="250">
+  <img src="docs/assets/settings.png" alt="Settings for stickers, alerts and the household" width="250">
+  <img src="docs/assets/colours.png" alt="The sticker colours and the months they stand for" width="250">
+</p>
 
 ## What it does
 

@@ -19,7 +19,7 @@ The result is one small, always-on machine with a volume for its data, at `https
 4. **Do they have an email service (SMTP) to send sign-in codes?** Without one, codes only appear in the server log. That's fine to start with, but tedious once other people join. It can be added later. Fly.io blocks port 25, so use 465 or 587.
 5. **Do they want AI to read labels and dates from photos?** It needs an API key from OpenAI, or from any service with an OpenAI-style chat completions API, and the photos are sent there. Without one, they type details in. It can be added later.
 
-Tell them that Fly.io needs an account, and a card for anything that stays running. Check [Fly.io's pricing](https://fly.io/pricing.md) and tell them the current cost of one always-on `shared-cpu-1x` machine with 256 MB and a 1 GB volume before you go on.
+Tell them that Fly.io needs an account, and a card for anything that stays running. Check [Fly.io's pricing](https://fly.io/pricing.md) and tell them the current cost of one always-on `shared-cpu-1x` machine with 256 MB and a 1 GB volume before you go on. The volume grows by itself if it fills up, to 5 GB at most, and each extra GB adds a little to the bill.
 
 ## 2. Set up
 
@@ -39,6 +39,10 @@ primary_region = "lhr"
   destination = "/data"
   initial_size = "1gb"
   snapshot_retention = 14
+  # Adds 1 GB whenever it's 80% full, up to 5 GB (the most Fly.io's Free plan allows).
+  auto_extend_size_threshold = 80
+  auto_extend_size_increment = "1GB"
+  auto_extend_size_limit = "5GB"
 
 [http_service]
   internal_port = 8080

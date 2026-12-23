@@ -13,6 +13,7 @@ docker run -d --name storehouse --restart unless-stopped -p 8080:8080 \
 
 - Start `.env` from [.env.example](../.env.example).
 - Everything is kept in `/data`: the database and the photos. Back that folder up.
+- The photo of a date is deleted 30 days after the last of that entry is used up. Each product keeps one photo, for History and for the next time you add it.
 - It must be served over HTTPS (your host's job), and the proxy must pass on `X-Forwarded-Proto`. Phones won't allow the camera, offline use or alerts without it.
 - The first person to sign in owns the household and can invite others, so set `OWNER_EMAIL` before putting it online.
 - Run one container only, and keep it running. It sends the morning message itself, so a host that stops idle apps will miss it.

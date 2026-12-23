@@ -316,6 +316,50 @@ async fn photos_get_a_small_copy_once() {
 }
 
 #[tokio::test]
+async fn photos_go_once_nothing_needs_them() {
+    let app = app().await;
+    let (_, me) = sign_in(&app, "a@example.com", None).await;
+    let t = now();
+    let old = t - 40 * 24 * 60 * 60_000;
+    let ids: Vec<String> = (0..6).map(|_| uuid::Uuid::new_v4().to_string()).collect();
+    let [product, shared, used, just_used, unsaved, new] = &ids[..] else { unreachable!() };
+    for id in &ids {
+        crate::photos::store(&app, id, &png(20, 20)).await.unwrap();
+    }
+    sqlx::query("UPDATE photos SET created_at = ? WHERE id != ?").bind(old).bind(new).execute(&app.db).await.unwrap();
+    let mut changes = beans(old);
+    changes[0]["product"]["photo_id"] = json!(product);
+    changes[1]["batch"]["date_photo_id"] = json!(shared);
+    let add = |id: &str, photo: &str| {
+        change(&format!("add-{id}"), old, json!({ "kind": "batch_add", "batch": { "id": id, "product_id": "p1", "location": "Larder", "qty": 1, "expiry": null, "expiry_type": "best_before", "date_state": "none", "date_photo_id": photo, "sticker": null } }))
+    };
+    let used_up = |id: &str, at: i64| change(&format!("use-{id}"), at, json!({ "kind": "batch_qty", "target": id, "delta": -1, "reason": "used" }));
+    // b2 came from b1, so they share a photo, and b1 is still in stock.
+    changes.extend([add("b2", shared), add("b3", used), add("b4", just_used), used_up("b2", old), used_up("b3", old), used_up("b4", t)]);
+    let before = sync(&app, &me, 0, changes).await;
+    assert_eq!(before["rejected"], json!([]));
+
+    crate::photos::tidy(&app).await.unwrap();
+    for id in [product, shared, just_used, new] {
+        assert!(crate::photos::load(&app, id).await.is_ok() && crate::photos::load_thumb(&app, id).await.unwrap().is_some());
+    }
+    for id in [used, unsaved] {
+        assert!(crate::photos::load(&app, id).await.is_err());
+        assert!(!app.cfg.data_dir.join("photos").join(id).exists() && crate::photos::load_thumb(&app, id).await.unwrap().is_none());
+    }
+    // Phones hear about it.
+    let after = sync(&app, &me, before["cursor"].as_i64().unwrap(), vec![]).await;
+    assert_eq!(after["batches"].as_array().unwrap().len(), 1);
+    assert_eq!((&after["batches"][0]["id"], &after["batches"][0]["date_photo_id"]), (&json!("b3"), &Value::Null));
+
+    // Once the last of the shared ones is used up too, its photo can go. The product keeps its own.
+    sync(&app, &me, 0, vec![change("rest", old, json!({ "kind": "batch_qty", "target": "b1", "delta": -6, "reason": "used" }))]).await;
+    crate::photos::tidy(&app).await.unwrap();
+    assert!(crate::photos::load(&app, shared).await.is_err());
+    assert!(crate::photos::load(&app, product).await.is_ok());
+}
+
+#[tokio::test]
 async fn other_apps_see_history_places_and_stickers() {
     let app = app().await;
     let (_, me) = sign_in(&app, "a@example.com", None).await;

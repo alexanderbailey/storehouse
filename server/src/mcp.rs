@@ -294,6 +294,7 @@ pub async fn stickers(app: &App, s: StickerFor) -> Answer<Value> {
             Choice::Ok { sticker } => json!({ "date": date, "sticker": sticker.name }),
             Choice::Past => json!({ "date": date, "sticker": null, "why": "That's before the colours' current dates, so it needs no sticker." }),
             Choice::TooFar => json!({ "date": date, "sticker": null, "why": "That's further ahead than the colours go, so it gets one nearer the time." }),
+            Choice::Gap => json!({ "date": date, "sticker": null, "why": "The household has no colour for those months, so it needs no sticker." }),
         };
     }
     Ok(out)

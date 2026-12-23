@@ -1,25 +1,15 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { stickerFor } from '../add/draft';
 import { api, ApiError, refreshMe, useOffline } from '../api';
 import { today } from '../dates';
-import { commit, db, wipe, type AlertSetting, type StickerSetting, type What } from '../db';
+import { commit, db, wipe, type AlertSetting, type StickerSetting } from '../db';
 import { pushState, turnOff, turnOn, type PushState } from '../push';
 import { stickerWindows } from '../rules';
 import { getTheme, setTheme, type Theme } from '../theme';
 import { Icon, Nav, Opt, Top, useMe, useStickers } from '../ui';
 
-/** Switches stickers on or off. Turning them on gives dated stock its colours. */
-export async function setStickers(setting: StickerSetting) {
-  const todo: What[] = [{ kind: 'setting', key: 'stickers', value: setting }];
-  if (setting.on)
-    for (const b of await db.batches.filter((b) => b.qty > 0 && !!b.expiry && !b.sticker && !b.printed).toArray()) {
-      const { sticker } = stickerFor(b.expiry, setting);
-      if (sticker) todo.push({ kind: 'batch_edit', target: b.id, fields: { sticker: JSON.stringify(sticker) } });
-    }
-  await commit(...todo);
-}
+export const setStickers = (setting: StickerSetting) => commit({ kind: 'setting', key: 'stickers', value: setting });
 
 const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 export const defaultAlerts = (): AlertSetting => ({ use_by: 3, best_before: 30, zone: zone() });

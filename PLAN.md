@@ -16,7 +16,7 @@ Status: built. See README.md to run it.
 2. If the barcode isn't found, photograph the label. AI fills in the details and the photo is saved.
 3. Photograph the expiry date. AI reads it, and you confirm or correct it.
 4. Set the quantity and location ("3, garage").
-5. If the household uses stickers, the app tells you which colour to put on it.
+5. If the household uses stickers, the app suggests which colour to put on it.
 
 - Everything can also be typed in by hand.
 - Any supplies can be added, not just food. Each item has a category, and the expiry date is optional.
@@ -35,12 +35,15 @@ When stickers are on:
 - Default colours: red, orange, yellow, green, blue, purple, pink
 - Colours, dates and period lengths can all be changed
 - The app tells you if a date falls outside your periods
-- Each thing remembers the sticker it was given. If you change a colour that's already in use, the app says how many things have it and asks whether to change them or keep them as they are
+- The app suggests a colour from the expiry date when something is added. You can pick another, or no sticker. Nothing going in a freezer has one suggested
+- After that the sticker has nothing to do with the date. Only you change it: a new date, or new colours in settings, leave it alone
 - Removing a colour leaves its months without one, so the others keep their dates
 
 ## Finding and using stock
 
-- Search, and filter by category, location, expiry or what's open (and by colour, if stickers are on)
+- Search, and filter by category, location, expiry, sticker or what's open
+- The expiry filter takes any dates, with quick choices such as the next 30 days. Tapping a colour fills in the dates it stands for
+- The sticker filter goes only by what's stuck on something, including nothing
 - "Use one" button to reduce the quantity
 - An open pack has its own entry, showing roughly how much is left: nearly full, about half or a little left. "Open one" takes it from the sealed ones, and things can be added already open
 - Opening something asks how many days it keeps, and remembers that for the product. The open pack then goes by that or the printed date, whichever comes first

@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
 import { CATEGORIES } from '../add/Add';
-import { keepPhoto, stickerFor } from '../add/draft';
+import { keepPhoto, suggest } from '../add/draft';
 import { fromFile, PhotoFile } from '../camera';
-import { daysUntil, full, period, relative, today } from '../dates';
-import { commit, stickerOf, uuid, type StickerSetting, type What } from '../db';
-import { afterOpening, change, dateKnown, isFreezer, printedOf } from '../keep';
+import { daysUntil, full, relative, today } from '../dates';
+import { commit, sameSticker, stickerOf, uuid, type What } from '../db';
+import { afterOpening, change, dateKnown, isFreezer, labelDate, printedOf } from '../keep';
 import { HowMany, Icon, LEFT, nameOf, Opt, Photo, PickLeft, PickPlace, placesOf, sameText, Top, useItem, useItems, useStickers, type Item as Entry } from '../ui';
 import { canFreeze, canThaw } from './Freeze';
+import { StickerBar } from './Sticker';
 import { Within } from './Within';
 
 type Told = { said: string; back: What[] };
@@ -26,7 +27,6 @@ export function Item() {
   if (item === undefined || !stickers) return <div className="screen" />;
   if (!item) return <Navigate to="/" replace />;
   const { product: p } = item;
-  const s = stickers.on ? stickerOf(item) : null;
   const past = !!item.expiry && daysUntil(item.expiry) < 0;
   const reason = past && item.expiry_type === 'use_by' ? 'thrown' : 'used';
   const canOpen = !item.open && item.qty > 0 && reason === 'used' && (item.qty === 1 || dateKnown(item));
@@ -125,13 +125,16 @@ export function Item() {
             Check the date
           </button>
         )}
-        {s && (
-          <div className="cond stcard between" style={{ background: s.bg, color: s.ink }}>
-            <b style={{ fontSize: 27 }}>{s.name} sticker</b>
-            <span style={{ fontSize: 20, fontWeight: 600, textAlign: 'right' }}>{period(s.start, s.end)}</span>
-          </div>
+        {stickers.on && item.qty > 0 && (
+          <StickerBar
+            card
+            setting={stickers}
+            worn={stickerOf(item)}
+            suggested={suggest(labelDate(item), stickers).sticker}
+            date={labelDate(item)}
+            onPick={(s) => void commit({ kind: 'batch_edit', target: item.id, fields: { sticker: s && JSON.stringify(s) } })}
+          />
         )}
-        {stickers.on && !s && item.qty > 0 && <NeedsSticker item={item} stickers={stickers} />}
         <div className="card item">
           <Icon name="pin" />
           <b style={{ fontSize: 20, fontWeight: 600, flex: 1, minWidth: 0 }}>{item.location}</b>
@@ -189,29 +192,6 @@ export function Item() {
   );
 }
 
-/**
- * Something saved without a sticker (its date was past the last colour, or stickers were off)
- * that one of the colours now covers. Stickers already on the shelf are never changed for you.
- */
-function NeedsSticker({ item, stickers }: { item: Entry; stickers: StickerSetting }) {
-  const due = item.date_state === 'set' && !item.printed ? stickerFor(item.expiry, stickers).sticker : null;
-  if (!due) return null;
-  const colour = due.name.toLowerCase();
-  return (
-    <div className="cond stcard stack" style={{ background: due.bg, color: due.ink, gap: 10 }} role="status">
-      <div className="between">
-        <b style={{ fontSize: 27 }}>
-          Needs {/^[aeiou]/.test(colour) ? 'an' : 'a'} {colour} sticker
-        </b>
-        <span style={{ fontSize: 20, fontWeight: 600, textAlign: 'right' }}>{period(due.start, due.end)}</span>
-      </div>
-      <button type="button" className="b b1" onClick={() => void commit({ kind: 'batch_edit', target: item.id, fields: { sticker: JSON.stringify(due) } })}>
-        Sticker’s on
-      </button>
-    </div>
-  );
-}
-
 export function MoveItem() {
   const item = useItem();
   const items = useItems();
@@ -240,7 +220,7 @@ function Move({ item, items }: { item: Entry; items: Entry[] }) {
     const twin = items.find(
       (b) =>
         !item.open && !b.open && !item.printed && !b.printed && (item.frozen_on ?? null) === (b.frozen_on ?? null) && b.id !== item.id && b.product_id === item.product_id && b.qty > 0 && sameText(b.location, dest) && b.date_state === item.date_state &&
-        b.expiry === item.expiry && (!item.expiry || b.expiry_type === item.expiry_type) && stickerOf(b)?.bg === worn?.bg && stickerOf(b)?.start === worn?.start,
+        b.expiry === item.expiry && (!item.expiry || b.expiry_type === item.expiry_type) && sameSticker(stickerOf(b), worn),
     );
     const todo: What[] = twin
       ? [{ kind: 'batch_qty', target: item.id, delta: -n, reason: 'moved' }, { kind: 'batch_qty', target: twin.id, delta: n, reason: 'moved' }]
@@ -278,12 +258,11 @@ function Move({ item, items }: { item: Entry; items: Entry[] }) {
 
 export function EditItem() {
   const item = useItem();
-  const stickers = useStickers();
-  if (item === undefined || !stickers) return <div className="screen" />;
-  return item ? <Form item={item} stickers={stickers} /> : <Navigate to="/" replace />;
+  if (item === undefined) return <div className="screen" />;
+  return item ? <Form item={item} /> : <Navigate to="/" replace />;
 }
 
-function Form({ item, stickers }: { item: Entry; stickers: StickerSetting }) {
+function Form({ item }: { item: Entry }) {
   const go = useNavigate();
   const p = item.product;
   const [e, setE] = useState({ name: p.name, size: p.size, category: p.category, qty: String(item.qty), expiry: item.expiry ?? '', type: item.expiry_type, location: item.location, open: item.open ?? null, frozen: item.frozen_on ?? '' });
@@ -301,8 +280,6 @@ function Form({ item, stickers }: { item: Entry; stickers: StickerSetting }) {
   const places = [...new Set((useItems() ?? []).map((b) => b.location))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   const qty = Math.min(100_000, Math.max(0, parseInt(e.qty, 10) || 0));
   const dateChanged = (e.expiry || null) !== item.expiry;
-  const moved = dateChanged ? stickerFor(e.expiry || null, stickers).sticker : null;
-  const old = stickerOf(item);
 
   async function save() {
     const todo: What[] = [];
@@ -319,7 +296,7 @@ function Form({ item, stickers }: { item: Entry; stickers: StickerSetting }) {
       ...(e.location.trim() && e.location.trim() !== item.location && { location: e.location.trim() }),
       ...(e.type !== item.expiry_type && { expiry_type: e.type }),
       ...(e.open !== (item.open ?? null) && { open: e.open, ...(!e.open && { opened_on: null }) }),
-      ...(dateChanged && { expiry: e.expiry || null, date_state: e.expiry ? ('set' as const) : ('none' as const), ...(!item.printed && { sticker: moved && JSON.stringify(moved) }), ...(!item.frozen_on && !item.thawed_on && { printed: null }) }),
+      ...(dateChanged && { expiry: e.expiry || null, date_state: e.expiry ? ('set' as const) : ('none' as const), ...(!item.frozen_on && !item.thawed_on && { printed: null }) }),
       ...(sealed && afterOpening(item, today(), 0)),
       ...((e.frozen || null) !== (item.frozen_on ?? null) && { frozen_on: e.frozen || null, ...(!e.frozen && item.printed && !dateChanged && afterOpening(item, today(), 0)) }),
     };
@@ -394,11 +371,6 @@ function Form({ item, stickers }: { item: Entry; stickers: StickerSetting }) {
             Use by
           </Opt>
         </div>
-        {stickers.on && dateChanged && !item.printed && (moved?.bg !== old?.bg || moved?.start !== old?.start) && (
-          <p role="status" style={{ fontWeight: 600 }}>
-            {moved ? `This will need ${/^[aeiou]/i.test(moved.name) ? 'an' : 'a'} ${moved.name.toLowerCase()} sticker instead.` : 'This won’t need a sticker any more.'}
-          </p>
-        )}
         <div className="fld" role="group" aria-label="Category">
           Category
           <div className="g3">

@@ -76,7 +76,7 @@ impl Stock {
 
     #[tool(
         description = "Lists what the household has in stock, soonest expiry first. Each entry has an id, a name, size, category, quantity, location, \
-        expiry date and the coloured sticker it wears, if any. 'use_by' dates are about safety: never suggest eating something past one. \
+        expiry date and the coloured sticker on it, if any. People can choose any colour or none, so go by the expiry date, not the sticker. 'use_by' dates are about safety: never suggest eating something past one. \
         'best_before' dates are about quality. The same product can have several entries, in different places or with different dates. \
         An open pack has its own entry, where 'open' is roughly how much is left; it's null for sealed ones. 'expiry' already allows for something being \
         opened, frozen or defrosted; 'printed_expiry' is then the date on the packet.",
@@ -114,7 +114,7 @@ impl Stock {
 
     #[tool(
         description = "The coloured stickers the household puts on things to show roughly when they expire, and the dates each colour \
-        stands for now. The colours come round again, so a colour only means its current dates. Give a date to find the sticker for it.",
+        is suggested for now. What's already in stock may have another colour. Give a date to find the sticker suggested for it.",
         annotations(read_only_hint = true)
     )]
     async fn stickers(&self, Parameters(s): Parameters<StickerFor>) -> Result<String, String> {

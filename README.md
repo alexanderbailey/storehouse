@@ -32,7 +32,7 @@ Keeps track of what food and supplies you have, where they are, and what to use 
 - **Shows what to use first.** Everything is sorted by expiry, with one message in the morning when something needs using.
 - **Keeps track of open packs.** Say roughly how much is left, such as half a bag of peas, and see everything that's open in one tap.
 - **Knows that opening or freezing changes the date.** Open the houmous and it needs using within 3 days. Freeze the chicken and the clock stops until you defrost it. Homemade things can go by the day they were frozen.
-- **Coloured stickers, if you like them.** Each colour stands for a stretch of dates, so you can see what's oldest just by looking at the shelf.
+- **Coloured stickers, if you like them.** Each colour stands for a stretch of dates, so you can see what's oldest just by looking at the shelf. It suggests one, and you can pick another or skip it.
 - **Works offline.** Use it in the garage or cellar, and it catches up later.
 - **Shared.** Invite the household with a link. Everyone sees the same stock.
 - **Works with your AI assistant.** [Connect Claude, ChatGPT or another app](docs/guide.md#connecting-another-app) and ask what's for dinner. It can look but not change anything.

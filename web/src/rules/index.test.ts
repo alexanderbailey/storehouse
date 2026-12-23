@@ -1,7 +1,7 @@
 // @ts-expect-error The app has no Node types; only this test reads a file.
 import { readFileSync } from 'node:fs';
 import { beforeAll, expect, test } from 'vitest';
-import { affected, asShown, chooseSticker, loadRules, stickerSchedule, stickerWindows, withoutColour, type StickerConfig } from './index';
+import { asShown, chooseSticker, loadRules, stickerSchedule, stickerWindows, withoutColour, type StickerConfig } from './index';
 
 beforeAll(() => loadRules(readFileSync(new URL('./rules.wasm', import.meta.url))));
 
@@ -47,28 +47,4 @@ test('removing any colour leaves the others where they are', () => {
 test('the last colour left cannot be removed', () => {
   const one = { ...config, colours: config.colours.slice(0, 1) };
   expect(without(one, 'c0').colours.length).toBe(1);
-});
-test('changing a colour asks only about things wearing it', () => {
-  const now = asShown(config, today);
-  const item = (id: string, expiry: string) => {
-    const c = chooseSticker(now, expiry, today);
-    return { id, expiry, worn: c.status === 'ok' ? c.sticker : null };
-  };
-  const items = [item('red27', '2027-03-01'), item('orange', '2027-08-01'), item('red30', '2030-08-31'), { id: 'none', expiry: '2027-08-01', worn: null }];
-  const ids = (to: StickerConfig, from = now) => {
-    const { ask, redate } = affected(from, to, items, today);
-    return [ask.map((s) => `${s.id} ${s.to?.name ?? 'none'}`), redate.map((s) => s.id)];
-  };
-  const edit = (c: StickerConfig, id: string, v: object) => ({ ...c, colours: c.colours.map((x) => (x.id === id ? { ...x, ...v } : x)) });
-  expect(ids(now)).toEqual([[], []]);
-  // The colours start again from pink straight after the last one.
-  expect(ids(withoutColour(now, 'c1', today))).toEqual([['red30 Pink'], []]);
-  expect(ids(withoutColour(now, 'c4', today))).toEqual([['orange none'], []]);
-  const blue = edit(now, 'c4', { name: 'Black', bg: '#151817' });
-  expect(ids(blue)).toEqual([['orange Black'], []]);
-  // Kept orange last time, so another change to that colour doesn't ask again, and going back is quiet.
-  expect(ids(edit(blue, 'c4', { name: 'White', bg: '#ffffff' }), blue)).toEqual([[], []]);
-  expect(ids(now, blue)).toEqual([[], []]);
-  // Still the right colours, only for longer or shifted by a month.
-  expect(ids(edit(now, 'c4', { months: 7 }))).toEqual([[], ['orange', 'red30']]);
 });

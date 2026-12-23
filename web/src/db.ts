@@ -27,7 +27,7 @@ export type Batch = {
   date_photo_id: string | null;
   /** JSON of a `Reading`, once a photo taken offline has been read. */
   date_reading: string | null;
-  /** JSON of a `Sticker`: the one actually put on the item. */
+  /** JSON of a `Sticker`: the one actually put on the item. Only ever changed by hand, whatever happens to its date or the settings. */
   sticker: string | null;
   /** Missing on entries this phone saved before packs could be open. */
   open?: Left | null;
@@ -78,6 +78,8 @@ class Store extends Dexie {
 export const db = new Store();
 
 export const uuid = () => crypto.randomUUID();
+/** Colours come round again, so the same one can stand for different dates. */
+export const sameSticker = (a: Sticker | null, b: Sticker | null) => a?.bg === b?.bg && a?.name === b?.name;
 export const stickerOf = (b: Pick<Batch, 'sticker'>): Sticker | null => (b.sticker ? JSON.parse(b.sticker) : null);
 
 async function applyLocal(c: Change) {

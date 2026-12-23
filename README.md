@@ -1,67 +1,61 @@
-# Storehouse
+<p align="center">
+  <img src="docs/assets/logo.png" alt="" width="140"><br>
+  <img src="docs/assets/title.png" alt="Storehouse" width="220">
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/rust-1.97-DEA584?logo=rust&logoColor=white" alt="Rust 1.97">
+  <img src="https://img.shields.io/badge/axum-000000?logo=rust&logoColor=white" alt="axum">
+  <img src="https://img.shields.io/badge/react-19-61DAFB?logo=react&logoColor=white" alt="React 19">
+  <a href="https://github.com/alexanderbailey/storehouse/releases/latest"><img src="https://img.shields.io/github/v/release/alexanderbailey/storehouse?logo=github&logoColor=white" alt="Release"></a>
+  <a href="https://github.com/alexanderbailey/storehouse/pkgs/container/storehouse"><img src="https://img.shields.io/badge/docker-ghcr.io-2496ED?logo=docker&logoColor=white" alt="Docker image on ghcr.io"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License MIT"></a>
+</p>
 
 Keeps track of what food and supplies you have, where they are, and what to use first. It's a web app you add to your phone's home screen, shared by one household, that you host yourself.
 
-- Scan a barcode, photograph the date, say where it lives
-- Works offline and catches up later
-- Optional coloured stickers that show what expires when
-- One message in the morning when something needs using
+<!-- Screenshots: add these three files to docs/assets, then remove this line and the closing one.
+<p align="center">
+  <img src="docs/assets/stock.png" alt="Everything in stock, with sticker colours" width="250">
+  <img src="docs/assets/add.png" alt="Adding an item by scanning it" width="250">
+  <img src="docs/assets/expiring.png" alt="What to use first" width="250">
+</p>
+-->
 
-## Run it
+## What it does
 
-```sh
-cp .env.example .env    # then fill it in
-docker build -t storehouse .
-docker run -d -p 8080:8080 -v storehouse:/data --env-file .env storehouse
+- **Quick to add things.** Scan the barcode, photograph the date, and say where it lives. AI can read labels and dates for you, or you can type them in.
+- **Shows what to use first.** Everything is sorted by expiry, with one message in the morning when something needs using.
+- **Coloured stickers, if you like them.** Each colour stands for a stretch of dates, so you can see what's oldest just by looking at the shelf.
+- **Works offline.** Use it in the garage or cellar, and it catches up later.
+- **Shared.** Invite the household with a link. Everyone sees the same stock.
+- **Works with your AI assistant.** [Connect Claude, ChatGPT or another app](docs/guide.md#connecting-another-app) and ask what's for dinner. It can look but not change anything.
+
+## Quick start
+
+### In the cloud, with an AI agent
+
+Give this to Claude Code, or any agent that can run commands on your computer:
+
+```text
+Deploy Storehouse to Fly.io for me, following
+https://raw.githubusercontent.com/alexanderbailey/storehouse/main/docs/deploy-to-fly.md
 ```
 
-- Everything is kept in `/data`. Back that folder up.
-- It must be served over HTTPS (your host's job). Phones won't allow the camera, offline use or alerts without it.
-- The first person to sign in owns the household and can invite others, so set `OWNER_EMAIL` before putting it online.
+It asks you a few questions, and you sign in to [Fly.io](https://fly.io) yourself. The [instructions](docs/deploy-to-fly.md) are just as easy to follow by hand.
 
-## Settings
-
-| Variable | What it does |
-| --- | --- |
-| `OWNER_EMAIL` | The only address that can claim a new install |
-| `SMTP_URL`, `SMTP_FROM` | Sends sign-in codes. Without them, codes appear in the server log |
-| `AI_API_KEY` | Reads labels and dates from photos. Without it, you type them in |
-| `AI_MODEL` | Defaults to `gpt-6-luna` |
-| `AI_BASE_URL` | Any service with an OpenAI-style chat completions API. Needs `AI_MODEL` too |
-| `AI_REASONING_EFFORT` | Defaults to `low` with OpenAI. `off` leaves it out |
-| `PUSH_CONTACT` | A `mailto:` address push services can use to reach you |
-| `PORT`, `DATA_DIR` | Default to `8080` and `/data` in Docker |
-
-Label and date photos are sent to the AI service you choose. Barcodes are looked up on [Open Food Facts](https://world.openfoodfacts.org).
-
-## Connecting another app
-
-Add a connector in the other app (Claude, ChatGPT or anything else that speaks MCP) with the address `https://your-address/mcp`. It sends you to Storehouse to sign in and allow it (OAuth), and you can disconnect it in Settings, Connected apps. It can look but not change anything:
-
-| Tool | What it gives |
-| --- | --- |
-| `list_stock` | What's in, soonest expiry first, by name, barcode, category, place or days left |
-| `item_photo` | The photo of an entry, or of its date, as a picture the app can see |
-| `history` | What was added, used or thrown away lately, with totals for each item |
-| `places` | Where things are kept and how much is in each |
-| `stickers` | The sticker colours and the dates they stand for now |
-
-Photos are sent as 640px copies, made once when each photo is saved.
-
-## Working on it
-
-Needs Rust (with the `wasm32-unknown-unknown` target) and Node 22.
+### On your own computer
 
 ```sh
-cd web && npm install
-npm run rules              # builds the sticker rules for the phone; repeat after changing crates/rules
-npm run build              # the server needs this to exist
-cargo run -p storehouse    # http://localhost:8080, sign-in codes appear here
-npm run dev                # or this alongside it, to see web changes as you make them
+docker run -d --name storehouse -p 8080:8080 -v storehouse:/data ghcr.io/alexanderbailey/storehouse:latest
 ```
 
-Tests: `cargo test`, `npm test`, and `npm run e2e`, which drives the whole app in a browser with a pretend camera and AI service.
+Open **http://localhost:8080** and sign in. Your code appears in `docker logs storehouse`. This is good for trying it out, but phones need HTTPS for the camera, offline use and alerts.
 
-Or all of them in Docker, without installing anything: `docker build --target test --shm-size 512m --output type=cacheonly .`
+## More
 
-The Dockerfile needs BuildKit (Docker's `buildx`), which keeps compiled libraries in a cache, so the tests take about a minute after a change and an image build a few minutes. `docker builder prune` empties that cache; `docker builder prune --filter type!=exec.cachemount` clears everything else.
+The [guide](docs/guide.md) covers settings, updates, backups, connecting other apps, and working on the code.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

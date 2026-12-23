@@ -64,3 +64,27 @@ export function withoutColour(config: StickerConfig, id: string, today: string):
   const start = stickerSchedule(config, today)[first]!.start;
   return trimEnd({ start, colours: colours.slice(first) });
 }
+
+export type Swap = { id: string; from: Sticker; to: Sticker | null };
+type Stickered = { id: string; expiry: string | null; worn: Sticker | null };
+const looksSame = (a: Sticker, b: Sticker) => a.bg === b.bg && a.name === b.name;
+
+/**
+ * What changing the colours means for things already stickered. `ask` is those wearing a colour that
+ * their date no longer gets, which is up to the household. `redate` still have the right colour, but
+ * it now covers different months. Anything given another colour before is left alone.
+ */
+export function affected(before: StickerConfig, after: StickerConfig, items: Stickered[], today: string): { ask: Swap[]; redate: Swap[] } {
+  const ask: Swap[] = [];
+  const redate: Swap[] = [];
+  for (const { id, expiry, worn } of items) {
+    if (!expiry || !worn) continue;
+    const was = chooseSticker(before, expiry, today);
+    const now = chooseSticker(after, expiry, today);
+    const to = now.status === 'ok' ? now.sticker : null;
+    if (to && looksSame(to, worn)) {
+      if (to.start !== worn.start || to.end !== worn.end) redate.push({ id, from: worn, to });
+    } else if (was.status === 'ok' && looksSame(was.sticker, worn)) ask.push({ id, from: worn, to });
+  }
+  return { ask, redate };
+}

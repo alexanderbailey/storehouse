@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
 import { addMonths, period, today } from '../dates';
-import { commit, uuid, type StickerSetting } from '../db';
-import { asShown, stickerProblem, stickerSchedule, stickerWindows, trimEnd, withoutColour, type Colour, type StickerConfig } from '../rules';
+import { commit, db, stickerOf, uuid, type StickerSetting, type What } from '../db';
+import { affected, asShown, stickerProblem, stickerSchedule, stickerWindows, trimEnd, withoutColour, type Colour, type Sticker, type StickerConfig, type Swap } from '../rules';
 import { Icon, Top, useMe, useStickers } from '../ui';
 
 const PALETTE: [string, string][] = [
@@ -88,9 +88,18 @@ function Editor({ id: asked, setting }: { id: string; setting: StickerSetting })
   const shown = problem ? undefined : stickerWindows(config, today()).find((w) => w.id === id);
   const before = config.colours.slice(0, at).reduce((n, c) => n + c.months, 0);
   const leave = () => go('/settings/stickers');
+  const [asking, setAsking] = useState<{ next: StickerConfig; ask: Swap[]; redate: Swap[] } | null>(null);
   async function save(next = config) {
-    // Existing entries keep the colour already on them, so only the setting changes.
-    await commit({ kind: 'setting', key: 'stickers', value: { ...setting, config: next } });
+    const items = (await db.batches.filter((b) => b.qty > 0 && b.date_state === 'set' && !!b.sticker).toArray()).map((b) => ({ id: b.id, expiry: b.expiry, worn: stickerOf(b) }));
+    const { ask, redate } = affected(setting.config, next, items, today());
+    if (ask.length) setAsking({ next, ask, redate });
+    else await finish(next, redate);
+  }
+  async function finish(next: StickerConfig, swaps: Swap[]) {
+    await commit(
+      { kind: 'setting', key: 'stickers', value: { ...setting, config: next } },
+      ...swaps.map((s): What => ({ kind: 'batch_edit', target: s.id, fields: { sticker: s.to && JSON.stringify(s.to) } })),
+    );
     leave();
   }
   function swap(by: number) {
@@ -151,7 +160,7 @@ function Editor({ id: asked, setting }: { id: string; setting: StickerSetting })
           <input type="date" value={shown?.start ?? ''} min="2000-01-01" max="2099-12-31" onChange={(e) => e.target.value >= '2000' && setConfig({ ...config, start: addMonths(e.target.value, -before) })} />
         </label>
         <p className="mut" style={{ fontSize: 17 }}>
-          Changing how long it covers, or when it starts, moves other colours too. Things already stickered keep the colour they have.
+          Changing how long it covers, or when it starts, moves other colours too. If you’ve already stickered things in those colours, we’ll ask what to do with them.
         </p>
         <div className="g2">
           <button type="button" className="b b3" disabled={at === 0} onClick={() => swap(-1)}>
@@ -182,6 +191,58 @@ function Editor({ id: asked, setting }: { id: string; setting: StickerSetting })
           Save sticker
         </button>
       </div>
+      {asking && <Ask swaps={asking.ask} onClose={() => setAsking(null)} onKeep={() => void finish(asking.next, asking.redate)} onChange={() => void finish(asking.next, [...asking.redate, ...asking.ask])} />}
     </form>
+  );
+}
+
+/** Changing the colours never changes what's on the shelf unless they say so. */
+function Ask({ swaps, onClose, onKeep, onChange }: { swaps: Swap[]; onClose: () => void; onKeep: () => void; onChange: () => void }) {
+  const groups = new Map<string, Swap & { n: number }>();
+  for (const s of swaps) {
+    const key = [s.from.bg, s.from.name, s.from.start, s.to?.bg, s.to?.name].join('|');
+    groups.set(key, { ...s, n: (groups.get(key)?.n ?? 0) + 1 });
+  }
+  const one = swaps.length === 1;
+  const off = swaps.every((s) => !s.to);
+  const title = `${swaps.length} ${one ? 'item already has' : 'items already have'} ${groups.size === 1 ? 'a sticker in this colour' : 'stickers in these colours'}`;
+  const tag = (s: Sticker | null) =>
+    s ? (
+      <b className="cond" style={{ background: s.bg, color: s.ink, padding: '4px 10px', borderRadius: 6, fontSize: 20, border: '1px solid var(--line)' }}>
+        {s.name}
+      </b>
+    ) : (
+      <span>No sticker</span>
+    );
+  return (
+    <div className="veil" onClick={onClose} onKeyDown={(e) => e.key === 'Escape' && onClose()}>
+      <div className="sheet" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
+        <div className="between" style={{ alignItems: 'center' }}>
+          <h2 style={{ fontSize: 26 }}>{title}</h2>
+          <button type="button" className="ib" aria-label="Cancel" autoFocus onClick={onClose}>
+            <Icon name="cross" />
+          </button>
+        </div>
+        {[...groups].map(([key, s]) => (
+          <div key={key} className="between" style={{ alignItems: 'center', padding: '6px 0' }}>
+            <span style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              {tag(s.from)} to {tag(s.to)}
+            </span>
+            <span className="mut" style={{ textAlign: 'right' }}>
+              {period(s.from.start, s.from.end)} · {s.n}
+            </span>
+          </div>
+        ))}
+        <p className="mut" style={{ fontSize: 17 }}>
+          {off ? `If you take ${one ? 'it' : 'them'} off here, take the real ${one ? 'sticker' : 'stickers'} off too.` : `If you change ${one ? 'it' : 'them'} here, swap the real ${one ? 'sticker' : 'stickers'} too.`}
+        </p>
+        <button type="button" className="b b1" onClick={onKeep}>
+          {one ? 'Keep it as it is' : 'Keep them as they are'}
+        </button>
+        <button type="button" className="b b2" onClick={onChange}>
+          {off ? `Take ${one ? 'its sticker' : 'their stickers'} off` : `Change ${one ? 'its sticker' : 'their stickers'}`}
+        </button>
+      </div>
+    </div>
   );
 }

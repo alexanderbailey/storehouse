@@ -34,8 +34,9 @@ When stickers are on:
 - Default: 7 colours, each covering a fixed half-year (Jan–Jun, Jul–Dec), so 3.5 years in total
 - Default colours: red, orange, yellow, green, blue, purple, pink
 - Colours, dates and period lengths can all be changed
-- The app warns you if a date falls outside your periods, or if a colour is about to be reused while old stock still has it
-- Changing a colour doesn't affect things already stickered
+- The app tells you if a date falls outside your periods
+- Each thing remembers the sticker it was given. If you change a colour that's already in use, the app says how many things have it and asks whether to change them or keep them as they are
+- Removing a colour leaves its months without one, so the others keep their dates
 
 ## Finding and using stock
 

@@ -2,11 +2,11 @@ import { useState } from 'react';
 import { Navigate, useNavigate } from 'react-router';
 import { commit, uuid } from '../db';
 import { addDays, addMonths, full, today } from '../dates';
-import { change, dateKnown, whenFrozen, whenThawed } from '../keep';
+import { change, dateKnown, isFreezer, whenFrozen, whenThawed } from '../keep';
 import { HowMany, nameOf, Opt, PickPlace, placesOf, Top, useItem, useItems, type Item } from '../ui';
 import { tell } from './Item';
+import { PickMonths } from './Within';
 
-const isFreezer = (place: string) => /freez/i.test(place);
 /** Tins and washing powder don't go in the freezer, and defrosted food shouldn't go back in. */
 export const canFreeze = (b: Item) =>
   b.qty > 0 && dateKnown(b) && !b.frozen_on && !b.thawed_on && !isFreezer(b.location) && !['Tins', 'Supplies'].includes(b.product.category) &&
@@ -42,7 +42,6 @@ function Form({ item, items, thaw }: { item: Item; items: Item[]; thaw: boolean 
     tell(item.id, { said: (thaw ? 'Defrosting' : 'Frozen') + some, back });
     go(-1);
   }
-  const options = thaw ? ([[1, '1 day'], [2, '2 days'], [3, '3 days']] as const) : ([[1, '1 month'], [3, '3 months'], [6, '6 months'], [0, 'No date']] as const);
   return (
     <form className="screen" onSubmit={(e) => (e.preventDefault(), void save())}>
       <Top title={`${thaw ? 'Defrost' : 'Freeze'} ${nameOf(item.product)}`} icon="cross" backLabel="Cancel" onBack={() => go(-1)} />
@@ -54,13 +53,17 @@ function Form({ item, items, thaw }: { item: Item; items: Item[]; thaw: boolean 
           </>
         )}
         <h2 style={{ fontSize: 26 }}>Use it within</h2>
-        <div className={thaw ? 'g3' : 'g2'}>
-          {options.map(([k, label]) => (
-            <Opt key={k} className="mid" on={within === k} onClick={() => setWithin(k)}>
-              {label}
-            </Opt>
-          ))}
-        </div>
+        {thaw ? (
+          <div className="g3">
+            {[1, 2, 3].map((k) => (
+              <Opt key={k} className="mid" on={within === k} onClick={() => setWithin(k)}>
+                {k === 1 ? '1 day' : `${k} days`}
+              </Opt>
+            ))}
+          </div>
+        ) : (
+          <PickMonths months={within} onPick={setWithin} />
+        )}
         <p className="mut" style={{ fontSize: 17 }}>
           {date ? `By ${full(date)}. ` : ''}
           {thaw ? 'Most things need using within a day of defrosting, and shouldn’t be frozen again.' : 'Frozen food stays safe, but slowly gets less nice.'}

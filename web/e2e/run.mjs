@@ -547,6 +547,63 @@ try {
     await a.tap('All gone. Back to stock');
   }
 
+  step('homemade things go by the day they were frozen');
+  const homemade = async (name, on, months) => {
+    await a.page.goto(`${URL}/add/scan`);
+    await a.tap('Type it in');
+    await a.page.getByLabel('Name').fill(name);
+    await a.tap('Looks right');
+    await a.tap('Set by hand');
+    await a.tap('Frozen on');
+    await a.see('Frozen today');
+    await a.page.getByLabel('Or pick from the calendar').fill(on);
+    if (months) await a.tap(months);
+    await a.shot('27n-homemade');
+    await a.tap('Date is right');
+    await a.see('How many?');
+  };
+  for (const [on, qty] of [['2026-10-12', 'One more'], ['2026-10-12', 'One fewer'], ['2026-08-03', 'One fewer']]) {
+    await homemade('Chilli', on);
+    await a.tap(qty);
+    await a.tap('Somewhere else');
+    await a.tap('Freezer', true);
+    await a.tap(/^Save \d to Freezer/);
+    await a.see(on === '2026-10-12' ? 'Frozen 12 October 2026' : 'Frozen 3 August 2026');
+    await a.see('No sticker needed.');
+  }
+  await homemade('Fish pie', '2026-12-01', '3 months');
+  await a.see('White sticker');
+  await a.tap(/^Save 1 to Freezer/);
+  await a.tap('Done');
+  await lines('Fish pie').filter({ hasText: 'frozen 1 Dec' }).filter({ hasText: '1 Mar' }).waitFor();
+  // The two frozen on the same day share a line, and the oldest comes first.
+  const chilli = await lines('Chilli').allInnerTexts();
+  assert.deepEqual(chilli.map((t) => t.replace(/\s+/g, ' ')), ['Chilli 1 Freezer Frozen 3 Aug 2026', 'Chilli 3 Freezer Frozen 12 Oct 2026']);
+  await a.tap('Expiry', true);
+  await a.page.getByRole('dialog').getByRole('button', { name: /^Frozen/ }).click();
+  await a.page.waitForFunction(() => document.querySelectorAll('button.row').length === 3);
+  await a.shot('27o-frozen-list');
+  await a.tap('Frozen', true);
+  await a.page.getByRole('dialog').getByRole('button', { name: 'All' }).click();
+  await lines('Chilli').first().click();
+  await a.see('3 August 2026');
+  await a.shot('27p-homemade-item');
+  await a.tap('Edit');
+  await a.page.getByLabel('Frozen on').fill('2026-08-04');
+  await a.tap('Save changes');
+  await a.see('4 August 2026');
+  await a.tap('Defrost it');
+  await a.tap('Defrost it in Fridge');
+  await a.see('Expires tomorrow');
+  assert.equal(await a.page.getByText('Printed date').count(), 0);
+  for (const name of ['Chilli', 'Chilli', 'Fish pie']) {
+    await a.page.goto(URL);
+    await lines(name).first().click();
+    await a.tap('Edit');
+    await a.tap('Remove from stock');
+    await a.page.waitForURL(`${URL}/`);
+  }
+
   step('move some of something to another place, then put it back');
   await a.page.goto(URL);
   const beans = (where) => a.page.locator('button.row', { hasText: 'Heinz Baked beans' }).filter({ hasText: where }).first();

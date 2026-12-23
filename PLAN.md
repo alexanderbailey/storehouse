@@ -20,7 +20,7 @@ Status: built. See README.md to run it.
 
 - Everything can also be typed in by hand.
 - Any supplies can be added, not just food. Each item has a category, and the expiry date is optional.
-- Each date is marked as "best before" or "use by".
+- Each date is marked as "best before", "use by" or "frozen on". Homemade things usually have only the day they were frozen, with a rough date to use them by if wanted.
 - Items with the same expiry date share one entry (6 tins, one entry). A different date gets its own entry.
 
 ## Stickers (optional)

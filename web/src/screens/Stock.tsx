@@ -16,6 +16,7 @@ const EXPIRY: Record<string, (b: Item) => boolean> = {
   'Next 30 days': (b) => within(b, 30),
   'Next 3 months': (b) => within(b, 92),
   'Next 12 months': (b) => within(b, 365),
+  Frozen: (b) => !!b.frozen_on,
   'No expiry date': (b) => b.date_state === 'none',
 };
 const within = (b: Item, days: number) => !!b.expiry && daysUntil(b.expiry) >= 0 && daysUntil(b.expiry) <= days;
@@ -145,7 +146,7 @@ export function Stock() {
                     )}
                     <br />
                     {b.location}
-                    {b.frozen_on && `, frozen ${dayMonth(b.frozen_on)}`}
+                    {b.frozen_on && b.expiry && `, frozen ${dayMonth(b.frozen_on)}`}
                   </span>
                   {offline && waiting?.has(b.id) && (
                     <span className="meta" style={{ color: 'var(--ink)', fontWeight: 600 }}>
@@ -220,6 +221,6 @@ export function Stock() {
   );
 }
 
-/** Dates needing attention first, then soonest expiry, then undated things by name. */
+/** Dates needing attention first, then soonest expiry, then what's been frozen longest, then undated things by name. */
 const rank = (b: Item) =>
-  (b.date_state === 'check' ? '0' : b.date_state === 'waiting' ? '1' : b.expiry ? `2${b.expiry}` : '3') + b.product.name.toLowerCase();
+  (b.date_state === 'check' ? '0' : b.date_state === 'waiting' ? '1' : b.expiry ? `2${b.expiry}` : `3${b.frozen_on ?? '9'}`) + b.product.name.toLowerCase();

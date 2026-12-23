@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink } from 'react-router';
 import { dayMonth, daysUntil, today, year } from './dates';
 import { defaultStickers } from './rules';
-import { db, stickerOf, type Batch, type Me, type Product, type StickerSetting } from './db';
+import { db, stickerOf, type Batch, type Left, type Me, type Product, type StickerSetting } from './db';
 
 const PATHS = {
   search: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5 21 21',
@@ -156,3 +156,26 @@ export function DateCell({ item }: { item: Item }) {
     </span>
   );
 }
+
+export const LEFT: Record<Left, string> = { most: 'Nearly full', half: 'About half', little: 'A little left' };
+const BARS: Record<Left, number> = { most: 3, half: 2, little: 1 };
+
+/** Always goes with the words, which say the same thing. */
+export const Bar = ({ left }: { left: Left }) => (
+  <span className="bar" aria-hidden="true">
+    {[1, 2, 3].map((n) => (
+      <i key={n} className={n <= BARS[left] ? 'full' : ''} />
+    ))}
+  </span>
+);
+
+export const PickLeft = ({ left, onPick }: { left: Left | null; onPick: (l: Left) => void }) => (
+  <div className="g3" role="group" aria-label="How much is left">
+    {(Object.keys(LEFT) as Left[]).map((l) => (
+      <Opt key={l} className="mid" on={left === l} onClick={() => onPick(l)}>
+        <Bar left={l} />
+        <span style={{ marginTop: 6 }}>{LEFT[l]}</span>
+      </Opt>
+    ))}
+  </div>
+);

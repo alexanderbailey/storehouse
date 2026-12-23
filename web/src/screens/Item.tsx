@@ -4,9 +4,9 @@ import { Navigate, useNavigate, useParams } from 'react-router';
 import { CATEGORIES } from '../add/Add';
 import { keepPhoto, stickerFor } from '../add/draft';
 import { fromFile, PhotoFile } from '../camera';
-import { daysUntil, full, period, relative } from '../dates';
+import { daysUntil, full, period, relative, today } from '../dates';
 import { commit, db, stickerOf, uuid, type StickerSetting, type What } from '../db';
-import { Icon, nameOf, Opt, Photo, Top, useItems, useStickers, type Item as Entry } from '../ui';
+import { Icon, LEFT, nameOf, Opt, Photo, PickLeft, Top, useItems, useStickers, type Item as Entry } from '../ui';
 
 function useItem() {
   const { id } = useParams();
@@ -21,16 +21,37 @@ export function Item() {
   const go = useNavigate();
   const item = useItem();
   const stickers = useStickers();
-  const [undo, setUndo] = useState<'used' | 'thrown' | null>(null);
+  const [undo, setUndo] = useState<{ said: string; back: What[] } | null>(null);
   if (item === undefined || !stickers) return <div className="screen" />;
   if (!item) return <Navigate to="/" replace />;
   const { product: p } = item;
   const s = stickers.on ? stickerOf(item) : null;
   const past = !!item.expiry && daysUntil(item.expiry) < 0;
   const reason = past && item.expiry_type === 'use_by' ? 'thrown' : 'used';
+  const canOpen = !item.open && item.qty > 0 && reason === 'used' && (item.qty === 1 || item.date_state === 'set' || item.date_state === 'none');
   const take = async () => {
-    await commit({ kind: 'batch_qty', target: item.id, delta: -1, reason });
-    setUndo(reason);
+    // An open pack goes all at once, whatever was left.
+    const n = item.open ? item.qty : 1;
+    await commit({ kind: 'batch_qty', target: item.id, delta: -n, reason });
+    const said = item.open ? (reason === 'thrown' ? 'Threw it away.' : 'All used up.') : `${reason === 'thrown' ? 'Threw one away.' : 'Used one.'} ${item.qty - 1} left.`;
+    setUndo({ said, back: [{ kind: 'batch_qty', target: item.id, delta: n, reason: 'undone' }] });
+  };
+  const openOne = async () => {
+    const opened = { open: 'most' as const, opened_on: today() };
+    if (item.qty === 1) {
+      await commit({ kind: 'batch_edit', target: item.id, fields: opened });
+      return setUndo({ said: 'Opened.', back: [{ kind: 'batch_edit', target: item.id, fields: { open: null, opened_on: null } }] });
+    }
+    const id = uuid();
+    const { product_id, location, expiry, expiry_type, date_state, date_photo_id, sticker } = item;
+    await commit(
+      { kind: 'batch_qty', target: item.id, delta: -1, reason: 'moved' },
+      { kind: 'batch_add', reason: 'moved', batch: { id, product_id, location, qty: 1, expiry, expiry_type, date_state, date_photo_id, sticker, ...opened } },
+    );
+    setUndo({
+      said: `Opened one. It has its own line in your stock. ${item.qty - 1} still sealed.`,
+      back: [{ kind: 'batch_qty', target: id, delta: -1, reason: 'moved' }, { kind: 'batch_qty', target: item.id, delta: 1, reason: 'moved' }],
+    });
   };
   return (
     <div className="screen">
@@ -54,11 +75,17 @@ export function Item() {
         <div style={{ display: 'grid', gridTemplateColumns: '116px minmax(0,1fr)', gap: 8 }}>
           <div className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
             <span className="mut" style={{ fontSize: 16, fontWeight: 600 }}>
-              In stock
+              {item.open ? 'Open' : 'In stock'}
             </span>
-            <b className="cond" style={{ fontSize: item.qty > 999 ? 36 : 58, lineHeight: 1 }} aria-live="polite">
-              {item.qty}
-            </b>
+            {item.open && item.qty > 0 ? (
+              <b className="cond" style={{ fontSize: 25, lineHeight: 1.08 }} aria-live="polite">
+                {LEFT[item.open]}
+              </b>
+            ) : (
+              <b className="cond" style={{ fontSize: item.qty > 999 ? 36 : 58, lineHeight: 1 }} aria-live="polite">
+                {item.qty}
+              </b>
+            )}
           </div>
           <div className="card stack" style={{ gap: 4 }}>
             <span className="mut" style={{ fontSize: 16, fontWeight: 600 }}>
@@ -74,6 +101,13 @@ export function Item() {
             )}
           </div>
         </div>
+        {item.open && item.qty > 0 && (
+          <div className="stack">
+            <span style={{ fontWeight: 600 }}>How much is left?</span>
+            <PickLeft left={item.open} onPick={(open) => open !== item.open && void commit({ kind: 'batch_edit', target: item.id, fields: { open } })} />
+            {item.opened_on && <p className="mut">Opened {full(item.opened_on)}</p>}
+          </div>
+        )}
         {item.date_state === 'check' && (
           <button type="button" className="b b2" onClick={() => go(`/add/date/${item.id}`)}>
             Check the date
@@ -100,17 +134,22 @@ export function Item() {
         <div className="note" role="status">
           <Icon name="tick" />
           <span>
-            {undo === 'thrown' ? 'Threw one away.' : 'Used one.'} {item.qty} left.
+{undo.said}
           </span>
-          <button type="button" className="link" onClick={() => (void commit({ kind: 'batch_qty', target: item.id, delta: 1, reason: 'undone' }), setUndo(null))}>
+          <button type="button" className="link" onClick={() => (void commit(...undo.back), setUndo(null))}>
             Undo
           </button>
         </div>
       )}
       <div className="foot">
+        {canOpen && (
+          <button type="button" className="b b2" onClick={() => void openOne()}>
+            {item.qty === 1 ? 'Open it' : 'Open one'}
+          </button>
+        )}
         {item.qty > 0 ? (
           <button type="button" className="b b1" style={{ minHeight: 76, fontSize: 24 }} onClick={take}>
-            {reason === 'thrown' ? 'Throw one away' : item.qty === 1 ? 'Use the last one' : 'Use one'}
+            {item.open ? (reason === 'thrown' ? 'Throw it away' : 'All gone') : reason === 'thrown' ? 'Throw one away' : item.qty === 1 ? 'Use the last one' : 'Use one'}
           </button>
         ) : (
           <button type="button" className="b b1 xl" onClick={() => go('/', { replace: true })}>
@@ -176,7 +215,7 @@ function Move({ item, items }: { item: Entry; items: Entry[] }) {
     // The same thing with the same date and sticker already there: add to it, as adding stock does.
     const twin = items.find(
       (b) =>
-        b.id !== item.id && b.product_id === item.product_id && b.qty > 0 && sameText(b.location, dest) && b.date_state === item.date_state &&
+        !item.open && !b.open && b.id !== item.id && b.product_id === item.product_id && b.qty > 0 && sameText(b.location, dest) && b.date_state === item.date_state &&
         b.expiry === item.expiry && (!item.expiry || b.expiry_type === item.expiry_type) && stickerOf(b)?.bg === worn?.bg && stickerOf(b)?.start === worn?.start,
     );
     const todo: What[] = [];
@@ -191,6 +230,7 @@ function Move({ item, items }: { item: Entry; items: Entry[] }) {
           batch: {
             id: uuid(), product_id: item.product_id, location: dest, qty: n, expiry: item.expiry, expiry_type: item.expiry_type,
             date_state: item.date_state, date_photo_id: item.date_photo_id, sticker: item.sticker,
+            open: item.open ?? null, opened_on: item.opened_on ?? null,
           },
         });
     }
@@ -269,7 +309,7 @@ export function EditItem() {
 function Form({ item, stickers }: { item: Entry; stickers: StickerSetting }) {
   const go = useNavigate();
   const p = item.product;
-  const [e, setE] = useState({ name: p.name, size: p.size, category: p.category, qty: String(item.qty), expiry: item.expiry ?? '', type: item.expiry_type, location: item.location });
+  const [e, setE] = useState({ name: p.name, size: p.size, category: p.category, qty: String(item.qty), expiry: item.expiry ?? '', type: item.expiry_type, location: item.location, open: item.open ?? null });
   const set = (v: Partial<typeof e>) => setE({ ...e, ...v });
   const [photo, setPhoto] = useState(p.photo_id);
   const [photoProblem, setPhotoProblem] = useState('');
@@ -299,6 +339,7 @@ function Form({ item, stickers }: { item: Entry; stickers: StickerSetting }) {
     const batch = {
       ...(e.location.trim() && e.location.trim() !== item.location && { location: e.location.trim() }),
       ...(e.type !== item.expiry_type && { expiry_type: e.type }),
+      ...(e.open !== (item.open ?? null) && { open: e.open, ...(!e.open && { opened_on: null }) }),
       ...(dateChanged && { expiry: e.expiry || null, date_state: e.expiry ? ('set' as const) : ('none' as const), sticker: moved && JSON.stringify(moved) }),
     };
     if (Object.keys(batch).length) todo.push({ kind: 'batch_edit', target: item.id, fields: batch });
@@ -334,11 +375,26 @@ function Form({ item, stickers }: { item: Entry; stickers: StickerSetting }) {
             Size
             <input type="text" maxLength={60} value={e.size} onChange={(x) => set({ size: x.target.value })} />
           </label>
-          <label className="fld">
-            Quantity
-            <input type="number" inputMode="numeric" min={0} value={e.qty} onChange={(x) => set({ qty: x.target.value })} />
-          </label>
+          {!e.open && (
+            <label className="fld">
+              Quantity
+              <input type="number" inputMode="numeric" min={0} value={e.qty} onChange={(x) => set({ qty: x.target.value })} />
+            </label>
+          )}
         </div>
+        {(item.open || qty === 1) && (
+          <>
+            <div className="g2">
+              <Opt className="mid" on={!e.open} onClick={() => set({ open: null })}>
+                Sealed
+              </Opt>
+              <Opt className="mid" on={!!e.open} onClick={() => set({ open: e.open ?? 'half' })}>
+                Already open
+              </Opt>
+            </div>
+            {e.open && <PickLeft left={e.open} onPick={(open) => set({ open })} />}
+          </>
+        )}
         <label className="fld">
           Expiry date
           <input type="date" min="2000-01-01" max="2099-12-31" value={e.expiry} onChange={(x) => set({ expiry: x.target.value })} />

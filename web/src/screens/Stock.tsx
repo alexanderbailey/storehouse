@@ -6,9 +6,9 @@ import { useOffline } from '../api';
 import { daysUntil, period, today } from '../dates';
 import { db, stickerOf } from '../db';
 import { stickerWindows, type Sticker } from '../rules';
-import { DateCell, Icon, nameOf, Nav, StickerPic, useItems, useStickers, useWaiting, type Item } from '../ui';
+import { Bar, DateCell, Icon, LEFT, nameOf, Nav, StickerPic, useItems, useStickers, useWaiting, type Item } from '../ui';
 
-type Key = 'cat' | 'loc' | 'exp' | 'col';
+type Key = 'cat' | 'loc' | 'exp' | 'col' | 'open';
 type Filters = Partial<Record<Key, string>>;
 
 const EXPIRY: Record<string, (b: Item) => boolean> = {
@@ -24,6 +24,7 @@ const TEST: Record<Key, (b: Item, v: string) => boolean> = {
   cat: (b, v) => b.product.category === v,
   loc: (b, v) => b.location === v,
   exp: (b, v) => EXPIRY[v]!(b),
+  open: (b) => !!b.open,
   col: (b, v) => {
     const s = stickerOf(b);
     return !!s && rangeOf(s) === v;
@@ -116,6 +117,11 @@ export function Stock() {
                 </button>
               );
             })}
+            {(f.open || items.some((b) => b.open)) && (
+              <button type="button" className={`chip cond ${f.open ? 'on' : ''}`} aria-pressed={!!f.open} onClick={() => update({ f: { ...f, open: f.open ? undefined : 'yes' } })}>
+                Open
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -128,7 +134,15 @@ export function Stock() {
                 <span>
                   <span className="nm">{nameOf(b.product)}</span>
                   <span className="meta">
-                    {b.product.size ? `${b.qty} × ${b.product.size}` : b.qty}
+                    {b.open ? (
+                      <>
+                        Open, {LEFT[b.open].toLowerCase()} <Bar left={b.open} />
+                      </>
+                    ) : b.product.size ? (
+                      `${b.qty} × ${b.product.size}`
+                    ) : (
+                      b.qty
+                    )}
                     <br />
                     {b.location}
                   </span>

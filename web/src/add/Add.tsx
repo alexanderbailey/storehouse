@@ -6,7 +6,7 @@ import { readFrom, watch } from '../barcode';
 import { Corners, fromFile, PhotoFile, snap, Torch, useCamera, View } from '../camera';
 import { addDays, addMonths, full, locale, period, relative, toDate, today } from '../dates';
 import { db, type Reading } from '../db';
-import { Icon, Opt, Photo, Top, useItems, useMe, useStickers, type Item } from '../ui';
+import { Icon, Opt, Photo, PickLeft, Top, useItems, useMe, useStickers, type Item } from '../ui';
 import { addedCount, afterReading, draftFromBatch, fromProduct, getDraft, keepPhoto, patch, resetCount, save, start, stickerFor, useDraft, type Draft } from './draft';
 
 export const CATEGORIES = ['Tins', 'Dry goods', 'Drinks', 'Spreads', 'Chilled', 'Supplies'];
@@ -566,25 +566,42 @@ function Quantity({ d }: { d: Draft }) {
         </p>
       )}
       <div className="scroll pad" style={{ gap: 14 }}>
-        <h2 style={{ fontSize: 26 }}>How many?</h2>
-        <div className="step huge">
-          <button type="button" aria-label="One fewer" onClick={() => patch({ qty: Math.max(1, d.qty - 1) })}>
-            <Icon name="minus" large />
-          </button>
-          <b className="cond" aria-live="polite">
-            {d.qty}
-          </b>
-          <button type="button" aria-label="One more" onClick={() => patch({ qty: d.qty + 1 })}>
-            <Icon name="plus" large />
-          </button>
+        <div className="g2" style={{ marginTop: 14 }}>
+          <Opt className="mid" on={!d.open} onClick={() => patch({ open: null })}>
+            Sealed
+          </Opt>
+          <Opt className="mid" on={!!d.open} onClick={() => patch({ open: d.open ?? 'half' })}>
+            Already open
+          </Opt>
         </div>
-        <div className="g4">
-          {[1, 4, 6, 12].map((n) => (
-            <Opt key={n} className="mid" on={d.qty === n} onClick={() => patch({ qty: n })}>
-              <span style={{ fontSize: 22 }}>{n}</span>
-            </Opt>
-          ))}
-        </div>
+        {d.open ? (
+          <>
+            <h2 style={{ fontSize: 26 }}>How much is left?</h2>
+            <PickLeft left={d.open} onPick={(open) => patch({ open })} />
+          </>
+        ) : (
+          <>
+            <h2 style={{ fontSize: 26 }}>How many?</h2>
+            <div className="step huge">
+              <button type="button" aria-label="One fewer" onClick={() => patch({ qty: Math.max(1, d.qty - 1) })}>
+                <Icon name="minus" large />
+              </button>
+              <b className="cond" aria-live="polite">
+                {d.qty}
+              </b>
+              <button type="button" aria-label="One more" onClick={() => patch({ qty: d.qty + 1 })}>
+                <Icon name="plus" large />
+              </button>
+            </div>
+            <div className="g4">
+              {[1, 4, 6, 12].map((n) => (
+                <Opt key={n} className="mid" on={d.qty === n} onClick={() => patch({ qty: n })}>
+                  <span style={{ fontSize: 22 }}>{n}</span>
+                </Opt>
+              ))}
+            </div>
+          </>
+        )}
         <h2 style={{ fontSize: 26, marginTop: 10 }}>Where is it going?</h2>
         {places.length > 0 && (
           <div className="g2">
@@ -610,7 +627,7 @@ function Quantity({ d }: { d: Draft }) {
       </div>
       <div className="foot">
         <button type="submit" className="b b1 xl" disabled={!ready}>
-          {d.location.trim() ? `Save ${d.qty} to ${d.location.trim()}` : 'Say where it’s going'}
+          {d.location.trim() ? `Save ${d.open ? 'open pack' : d.qty} to ${d.location.trim()}` : 'Say where it’s going'}
         </button>
       </div>
     </form>
@@ -624,14 +641,14 @@ function Added({ d }: { d: Draft }) {
   const nextCheck = useLiveQuery(() => db.batches.filter((b) => b.date_state === 'check' && b.qty > 0).first(), []);
   if (!stickers) return <div className="screen" />;
   const { sticker: s, why } = stickerFor(d.expiry, stickers);
-  const where = d.batchId ? `Date saved` : `${d.qty} added to ${d.location.trim()}`;
+  const where = d.batchId ? `Date saved` : `${d.open ? 'Open pack' : d.qty} added to ${d.location.trim()}`;
   const colour = s?.name.toLowerCase();
   const longest = Math.max(...(s?.name.split(/\s+/).map((w) => w.length) ?? [0]));
   return (
     <div className="screen" style={s ? { background: s.bg } : undefined}>
       {s ? (
         <div className="reveal" style={{ color: s.ink }} role="status">
-          <p style={{ fontSize: 22, fontWeight: 600 }}>Grab {d.qty === 1 ? `${/^[aeiou]/.test(colour!) ? 'an' : 'a'} ${colour} sticker` : `${d.qty} ${colour} stickers`}</p>
+          <p style={{ fontSize: 22, fontWeight: 600 }}>Grab {d.qty === 1 || d.open ? `${/^[aeiou]/.test(colour!) ? 'an' : 'a'} ${colour} sticker` : `${d.qty} ${colour} stickers`}</p>
           <div className="cond pop">
             <b style={{ fontSize: longest > 9 ? 60 : longest > 7 ? 84 : longest > 5 ? 112 : longest > 4 ? 132 : 160 }}>{s.name}</b>
             <span style={{ fontSize: 40, fontWeight: 700, marginTop: 10, lineHeight: 1.1 }}>{period(s.start, s.end)}</span>

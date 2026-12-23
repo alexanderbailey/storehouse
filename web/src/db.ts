@@ -12,6 +12,8 @@ export type Product = {
 };
 export type ExpiryType = 'best_before' | 'use_by';
 export type Reading = { dates: string[]; sure: boolean; reason: string; type: ExpiryType | null };
+/** Roughly how much is left of an open pack. */
+export type Left = 'most' | 'half' | 'little';
 export type Batch = {
   id: string;
   product_id: string;
@@ -25,6 +27,10 @@ export type Batch = {
   date_reading: string | null;
   /** JSON of a `Sticker`: the one actually put on the item. */
   sticker: string | null;
+  /** Missing on entries this phone saved before packs could be open. */
+  open?: Left | null;
+  /** The day it was opened, if that was recorded. */
+  opened_on?: string | null;
   created_at: number;
   last_reason: string;
   last_by: string;

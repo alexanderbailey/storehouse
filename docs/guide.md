@@ -48,7 +48,7 @@ Add a connector in the other app (Claude, ChatGPT or anything else that speaks M
 
 | Tool | What it gives |
 | --- | --- |
-| `list_stock` | What's in, soonest expiry first, by name, barcode, category, place or days left |
+| `list_stock` | What's in, soonest expiry first, by name, barcode, category, place or days left, with roughly how much is left of open packs |
 | `item_photo` | The photo of an entry, or of its date, as a picture the app can see |
 | `history` | What was added, used or thrown away lately, with totals for each item |
 | `places` | Where things are kept and how much is in each |

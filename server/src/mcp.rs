@@ -77,7 +77,8 @@ impl Stock {
     #[tool(
         description = "Lists what the household has in stock, soonest expiry first. Each entry has an id, a name, size, category, quantity, location, \
         expiry date and the coloured sticker it wears, if any. 'use_by' dates are about safety: never suggest eating something past one. \
-        'best_before' dates are about quality. The same product can have several entries, in different places or with different dates.",
+        'best_before' dates are about quality. The same product can have several entries, in different places or with different dates. \
+        An open pack has its own entry, where 'open' is roughly how much is left; it's null for sealed ones.",
         annotations(read_only_hint = true)
     )]
     async fn list_stock(&self, Parameters(f): Parameters<Filter>) -> Result<String, String> {
@@ -97,7 +98,7 @@ impl Stock {
 
     #[tool(
         description = "What changed recently: things added, used, thrown away, removed, corrected (a count put right), undone (a mistaken \
-        tap reversed) or moved between places. Gives each change, newest first, and totals for each item. Moves are left out unless \
+        tap reversed) or moved (to another place, or one pack opened). Gives each change, newest first, and totals for each item. Moves are left out unless \
         asked for, as nothing was used. Good for how fast things get used, or what gets wasted.",
         annotations(read_only_hint = true)
     )]
@@ -165,6 +166,8 @@ struct Entry {
     expiry: Option<String>,
     expiry_type: String,
     sticker: Option<String>,
+    open: Option<String>,
+    opened_on: Option<String>,
     photo: bool,
     date_photo: bool,
 }
@@ -172,7 +175,7 @@ struct Entry {
 pub async fn list(app: &App, f: Filter) -> Answer<Value> {
     let (today, _) = today(app).await?;
     let rows: Vec<Entry> = sqlx::query_as(
-        "SELECT b.id, p.name, p.size, p.category, p.barcode, b.qty, b.location, b.expiry, b.expiry_type, b.sticker,
+        "SELECT b.id, p.name, p.size, p.category, p.barcode, b.qty, b.location, b.expiry, b.expiry_type, b.sticker, b.open, b.opened_on,
                 p.photo_id IS NOT NULL AS photo, b.date_photo_id IS NOT NULL AS date_photo
          FROM batches b JOIN products p ON p.id = b.product_id
          WHERE b.qty > 0 AND p.name != '' ORDER BY b.expiry IS NULL, b.expiry, p.name",
@@ -190,10 +193,15 @@ pub async fn list(app: &App, f: Filter) -> Answer<Value> {
                 && same(&f.location, &e.location)
                 && f.expiring_within_days.is_none_or(|n| days.is_some_and(|d| d <= n as i64));
             let sticker = e.sticker.as_deref().and_then(|s| serde_json::from_str::<storehouse_rules::Sticker>(s).ok()).map(|s| s.name);
+            let open = e.open.as_deref().map(|o| match o {
+                "most" => "nearly full",
+                "half" => "about half left",
+                _ => "a little left",
+            });
             wanted.then(|| {
                 json!({ "id": e.id, "name": e.name, "size": e.size, "category": e.category, "barcode": e.barcode, "quantity": e.qty,
                     "location": e.location, "expiry": e.expiry, "expiry_type": e.expiry.as_ref().map(|_| e.expiry_type), "days_left": days,
-                    "sticker": sticker, "has_photo": e.photo, "has_date_photo": e.date_photo })
+                    "sticker": sticker, "open": open, "opened_on": e.opened_on, "has_photo": e.photo, "has_date_photo": e.date_photo })
             })
         })
         .collect();

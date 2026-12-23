@@ -224,6 +224,9 @@ try {
   await a.page.goto(`${URL}/settings/stickers/red`);
   await a.page.getByRole('button', { name: 'White', exact: true }).click();
   await a.tap('Save sticker');
+  await a.see(/already ha(s|ve) a sticker in this colour/);
+  await a.shot('14-ask');
+  await a.tap(/^Keep (it|them) as/);
   await a.page.getByText('Match these to the stickers you own').waitFor();
   await a.page.goto(URL);
   await a.see('Fresh gnocchi');
@@ -231,10 +234,32 @@ try {
   await a.shot('15-stock');
   await a.page.getByRole('button', { name: 'Colour' }).click();
   await a.shot('16-filter');
-  await a.page.getByRole('dialog').getByRole('button', { name: /Red/ }).click();
-  await a.see(/\b\d+ of 6\b/);
-  await a.tap('Red', true);
+  // Two stretches of dates are red, and each is a filter of its own.
+  await a.page.getByRole('dialog').getByRole('button', { name: /Red.*Jan–Jun 2030/ }).click();
+  await a.see('1 of 6');
+  await a.see('Tinned butter');
+  await a.shot('16a-filtered');
+  await a.tap('Red Jan–Jun 2030');
+  await a.page.getByRole('dialog').getByRole('button', { name: /Red.*Jan–Jun 2027/ }).click();
+  await a.see(`${reds - 1} of 6`);
+  assert.equal(await a.page.getByText('Tinned butter').count(), 0);
+  await a.tap('Red Jan–Jun 2027');
   await a.page.getByRole('dialog').getByRole('button', { name: 'All' }).click();
+
+  step('changing a colour can change what is on the shelf too');
+  const oranges = await a.page.locator('.stk', { hasText: 'Orange' }).count();
+  assert.ok(oranges > 0);
+  for (const [from, to] of [['Orange', 'Black'], ['Black', 'Orange']]) {
+    await a.page.goto(`${URL}/settings/stickers/orange`);
+    await a.page.getByRole('button', { name: to, exact: true }).click();
+    await a.tap('Save sticker');
+    await a.tap(/^Change (its|their) sticker/);
+    await a.page.getByText('Match these to the stickers you own').waitFor();
+    await a.page.goto(URL);
+    await a.see('Fresh gnocchi');
+    assert.equal(await a.page.locator('.stk', { hasText: to }).count(), oranges);
+    assert.equal(await a.page.locator('.stk', { hasText: from }).count(), 0);
+  }
 
   step('removing a colour in the middle leaves a gap, and the others keep their dates');
   await a.page.goto(`${URL}/settings/stickers`);
@@ -258,7 +283,7 @@ try {
   await a.tap('No colour');
   await a.see('Use a colour here');
   await a.tap('Save sticker');
-  await a.see('Green');
+  await a.see('Match these to the stickers you own');
   assert.deepEqual(await list(), colours);
 
   step('invite a second person, who sees the same stock');

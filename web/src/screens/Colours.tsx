@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
 import { addMonths, period, today } from '../dates';
 import { commit, uuid, type StickerSetting } from '../db';
-import { stickerProblem, stickerWindows, type Colour, type StickerConfig } from '../rules';
+import { asShown, stickerProblem, stickerSchedule, stickerWindows, trimEnd, withoutColour, type Colour, type StickerConfig } from '../rules';
 import { Icon, Top, useMe, useStickers } from '../ui';
 
 const PALETTE: [string, string][] = [
@@ -17,8 +17,9 @@ export function Colours() {
   if (!me || !stickers) return <div className="screen" />;
   if (!stickers.on) return <Navigate to="/settings" replace />;
   const owner = me.user.role === 'owner';
-  const windows = stickerWindows(stickers.config, today());
-  const last = windows.at(-1)!;
+  const all = stickerSchedule(stickers.config, today());
+  const gaps = new Set(stickers.config.colours.filter((c) => c.gap).map((c) => c.id));
+  const last = all.at(-1)!;
   return (
     <div className="screen">
       <Top title="Colours and dates" backLabel="Back to settings" onBack={() => go('/settings')} />
@@ -26,16 +27,16 @@ export function Colours() {
         <p className="mut" style={{ paddingBottom: 6 }}>
           {owner ? 'Match these to the stickers you own. Tap one to change it.' : 'Only the owner can change these.'}
         </p>
-        {windows.map((c) => (
+        {all.map((c) => (
           <button
             key={c.id}
             type="button"
             className="cond stcard"
             disabled={!owner}
-            style={{ minHeight: 76, background: c.bg, color: c.ink, display: 'flex', alignItems: 'center', gap: 12 }}
+            style={{ minHeight: 76, ...(gaps.has(c.id) ? { border: '2px dashed var(--mut)', boxShadow: 'none', color: 'var(--mut)' } : { background: c.bg, color: c.ink }), display: 'flex', alignItems: 'center', gap: 12 }}
             onClick={() => go(`/settings/stickers/${c.id}`)}
           >
-            <b style={{ fontSize: 26, flex: 1 }}>{c.name}</b>
+            <b style={{ fontSize: 26, flex: 1 }}>{gaps.has(c.id) ? 'No colour' : c.name}</b>
             <span style={{ fontSize: 20, fontWeight: 600, textAlign: 'right' }}>{period(c.start, c.end)}</span>
             {owner && <Icon name="next" />}
           </button>
@@ -47,7 +48,7 @@ export function Colours() {
           </button>
         )}
         <p className="mut" style={{ fontSize: 17, paddingTop: 8 }}>
-          After {period(last.start, last.end)} the colours start again from {windows[0]!.name.toLowerCase()}. We’ll warn you if old stock still has that colour.
+          After {period(last.start, last.end)} the colours start again from {stickerWindows(stickers.config, today())[0]!.name.toLowerCase()}.
         </p>
       </div>
     </div>
@@ -64,15 +65,21 @@ export function EditColour() {
   return <Editor key={id} id={id!} setting={stickers} />;
 }
 
-function withNew(config: StickerConfig): [StickerConfig, string] {
-  const [name, bg] = PALETTE.find(([, bg]) => !config.colours.some((c) => c.bg === bg)) ?? PALETTE[0]!;
+function withNew(shown: StickerConfig): [StickerConfig, string] {
+  const config = trimEnd(shown);
+  const [name, bg] = PALETTE.find(([, bg]) => !config.colours.some((c) => c.bg === bg && !c.gap)) ?? PALETTE[0]!;
   const c: Colour = { id: uuid(), name, bg, months: config.colours.at(-1)?.months ?? 6 };
   return [{ ...config, colours: [...config.colours, c] }, c.id];
 }
 
 function Editor({ id: asked, setting }: { id: string; setting: StickerSetting }) {
   const go = useNavigate();
-  const [[config, id], setAll] = useState(() => (asked === 'new' ? withNew(setting.config) : ([setting.config, asked] as [StickerConfig, string])));
+  const [[config, id], setAll] = useState(() => {
+    const config = asShown(setting.config, today());
+    // Opening a gap offers the colour it had.
+    return asked === 'new' ? withNew(config) : ([{ ...config, colours: config.colours.map((c) => (c.id === asked ? { ...c, gap: false } : c)) }, asked] as [StickerConfig, string]);
+  });
+  const wasGap = !!setting.config.colours.find((c) => c.id === asked)?.gap;
   const setConfig = (c: StickerConfig) => setAll([c, id]);
   const at = config.colours.findIndex((c) => c.id === id);
   const colour = config.colours[at]!;
@@ -93,7 +100,7 @@ function Editor({ id: asked, setting }: { id: string; setting: StickerSetting })
   }
   return (
     <form className="screen" onSubmit={(e) => (e.preventDefault(), problem || void save())}>
-      <Top title={asked === 'new' ? 'Add a colour' : 'Change sticker'} backLabel="Back to colours" onBack={leave} />
+      <Top title={asked === 'new' ? 'Add a colour' : wasGap ? 'Use a colour here' : 'Change sticker'} backLabel="Back to colours" onBack={leave} />
       <div className="scroll pad">
         <div className="cond stcard" style={{ padding: '22px 18px', background: colour.bg, color: shown?.ink }}>
           <b style={{ display: 'block', fontSize: 54, lineHeight: 1, overflowWrap: 'anywhere' }}>{colour.name || '…'}</b>
@@ -144,7 +151,7 @@ function Editor({ id: asked, setting }: { id: string; setting: StickerSetting })
           <input type="date" value={shown?.start ?? ''} min="2000-01-01" max="2099-12-31" onChange={(e) => e.target.value >= '2000' && setConfig({ ...config, start: addMonths(e.target.value, -before) })} />
         </label>
         <p className="mut" style={{ fontSize: 17 }}>
-          Changing dates moves the other colours too, so there’s never a gap. Things already stickered keep the colour they have.
+          Changing how long it covers, or when it starts, moves other colours too. Things already stickered keep the colour they have.
         </p>
         <div className="g2">
           <button type="button" className="b b3" disabled={at === 0} onClick={() => swap(-1)}>
@@ -154,10 +161,15 @@ function Editor({ id: asked, setting }: { id: string; setting: StickerSetting })
             Move later
           </button>
         </div>
-        {asked !== 'new' && config.colours.length > 1 && (
-          <button type="button" className="b b2" onClick={() => void save({ ...config, colours: config.colours.filter((c) => c.id !== id) })}>
-            Remove this colour
-          </button>
+        {asked !== 'new' && !wasGap && config.colours.filter((c) => !c.gap).length > 1 && (
+          <div className="stack">
+            <button type="button" className="b b2" onClick={() => void save(withoutColour(asShown(setting.config, today()), id, today()))}>
+              Remove this colour
+            </button>
+            <p className="mut" style={{ fontSize: 17 }}>
+              The other colours keep their dates.
+            </p>
+          </div>
         )}
       </div>
       <div className="foot">

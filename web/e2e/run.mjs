@@ -236,7 +236,33 @@ try {
   await a.tap('Red', true);
   await a.page.getByRole('dialog').getByRole('button', { name: 'All' }).click();
 
+  step('removing a colour in the middle leaves a gap, and the others keep their dates');
+  await a.page.goto(`${URL}/settings/stickers`);
+  const list = () => a.page.locator('button.stcard').allInnerTexts();
+  await a.page.locator('button.stcard').first().waitFor();
+  const colours = await list();
+  const green = colours.findIndex((c) => c.includes('Green'));
+  await a.page.locator('button.stcard').nth(green).click();
+  await a.tap('Remove this colour');
+  await a.see('No colour');
+  assert.deepEqual(await list(), colours.map((c, i) => (i === green ? c.replace('Green', 'No colour') : c)));
+  await a.shot('16b-gap');
+  await typed(a, 'Tinned peaches', '2028-08-01');
+  await a.tap('Save 1 to');
+  await a.see('You have no colour for this date.');
+  await a.tap('Done');
+  await a.page.getByText('Tinned peaches').click();
+  await a.tap('Use the last one');
+  await a.tap('All gone. Back to stock');
+  await a.page.goto(`${URL}/settings/stickers`);
+  await a.tap('No colour');
+  await a.see('Use a colour here');
+  await a.tap('Save sticker');
+  await a.see('Green');
+  assert.deepEqual(await list(), colours);
+
   step('invite a second person, who sees the same stock');
+  await a.page.goto(URL);
   await a.page.getByRole('link', { name: 'Settings' }).click();
   await a.shot('17-settings');
   await a.tap('Invite someone');

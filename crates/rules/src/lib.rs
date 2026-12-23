@@ -2,7 +2,8 @@
 //!
 //! A household's stickers are a list of colours, each covering a number of
 //! months, laid end to end from a start date. When the list runs out it begins
-//! again, so there is never a gap between colours.
+//! again. A colour that's removed leaves its months behind as a gap, so the
+//! others keep their dates and still match what's on the shelf.
 
 use chrono::{Datelike, Months, NaiveDate};
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,9 @@ pub struct Colour {
     /// `#rrggbb`
     pub bg: String,
     pub months: u32,
+    /// Removed: nothing expiring in these months gets a sticker.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gap: bool,
 }
 
 /// A colour together with the dates it stands for. Saved on each entry, so
@@ -49,6 +53,8 @@ pub enum Choice {
     Past,
     /// So far ahead that the colour would come round more than once.
     TooFar,
+    /// The colour for these months was removed.
+    Gap,
 }
 
 impl StickerConfig {
@@ -70,7 +76,7 @@ impl StickerConfig {
         Self {
             start,
             colours: colours
-                .map(|(id, name, bg)| Colour { id: id.into(), name: name.into(), bg: bg.into(), months: 6 })
+                .map(|(id, name, bg)| Colour { id: id.into(), name: name.into(), bg: bg.into(), months: 6, gap: false })
                 .into(),
         }
     }
@@ -78,6 +84,9 @@ impl StickerConfig {
     pub fn validate(&self) -> Result<(), String> {
         if self.colours.is_empty() || self.colours.len() > MAX_COLOURS {
             return Err(format!("Use between 1 and {MAX_COLOURS} colours"));
+        }
+        if self.colours.iter().all(|c| c.gap) {
+            return Err("Use at least one colour".into());
         }
         if !(2000..=2200).contains(&self.start.year()) {
             return Err("The start date is out of range".into());
@@ -135,19 +144,32 @@ impl StickerConfig {
             return Choice::Past;
         }
         match self.period(k) {
+            Some(_) if self.is_gap(k) => Choice::Gap,
             Some(sticker) if k <= now + self.colours.len() as i64 => Choice::Ok { sticker },
             _ => Choice::TooFar,
         }
     }
 
+    fn is_gap(&self, k: i64) -> bool {
+        self.colours[k.rem_euclid(self.colours.len() as i64) as usize].gap
+    }
+
+    fn round(&self, today: NaiveDate) -> std::ops::Range<i64> {
+        if self.validate().is_err() {
+            return 0..0;
+        }
+        let first = self.index_of(today).unwrap_or(0).max(0);
+        first..first + self.colours.len() as i64
+    }
+
     /// Each colour with its current or next dates, soonest first.
     pub fn windows(&self, today: NaiveDate) -> Vec<Sticker> {
-        if self.validate().is_err() {
-            return vec![];
-        }
-        let n = self.colours.len() as i64;
-        let first = self.index_of(today).unwrap_or(0).max(0);
-        (first..first + n).filter_map(|k| self.period(k)).collect()
+        self.round(today).filter(|&k| !self.is_gap(k)).filter_map(|k| self.period(k)).collect()
+    }
+
+    /// Like `windows`, but with the gaps too, for changing the colours.
+    pub fn schedule(&self, today: NaiveDate) -> Vec<Sticker> {
+        self.round(today).filter_map(|k| self.period(k)).collect()
     }
 }
 
@@ -181,6 +203,7 @@ enum Call {
     Validate { config: StickerConfig },
     Choose { config: StickerConfig, date: NaiveDate, today: NaiveDate },
     Windows { config: StickerConfig, today: NaiveDate },
+    Schedule { config: StickerConfig, today: NaiveDate },
 }
 
 /// JSON in, JSON out: the interface the phone uses.
@@ -191,6 +214,7 @@ pub fn call_json(input: &[u8]) -> Vec<u8> {
             Call::Validate { config } => serde_json::to_value(config.validate().err()),
             Call::Choose { config, date, today } => serde_json::to_value(config.choose(date, today)),
             Call::Windows { config, today } => serde_json::to_value(config.windows(today)),
+            Call::Schedule { config, today } => serde_json::to_value(config.schedule(today)),
         }
         .map_err(|e| e.to_string())
     });
@@ -213,6 +237,7 @@ mod tests {
             Choice::Ok { sticker } => sticker.name,
             Choice::Past => "past".into(),
             Choice::TooFar => "too far".into(),
+            Choice::Gap => "gap".into(),
         }
     }
 
@@ -281,8 +306,25 @@ mod tests {
     }
 
     #[test]
+    fn a_removed_colour_leaves_the_others_alone() {
+        let t = "2027-02-01";
+        let whole = StickerConfig::default_for(d(t));
+        let mut c = whole.clone();
+        c.colours[2].gap = true; // Yellow, Jan to Jun 2028
+        for (date, want) in [("2027-12-31", "Orange"), ("2028-01-01", "gap"), ("2028-06-30", "gap"), ("2028-07-01", "Green"), ("2030-06-30", "Pink")] {
+            assert_eq!(name(&c, date, t), want, "{date}");
+        }
+        let mut rest = whole.windows(d(t));
+        rest.remove(2);
+        assert_eq!(c.windows(d(t)), rest);
+        assert_eq!(c.schedule(d(t)), whole.windows(d(t)));
+        c.colours.iter_mut().for_each(|x| x.gap = true);
+        assert!(c.validate().is_err());
+    }
+
+    #[test]
     fn one_colour_works() {
-        let c = StickerConfig { start: d("2027-01-01"), colours: vec![Colour { id: "a".into(), name: "A".into(), bg: "#000000".into(), months: 1 }] };
+        let c = StickerConfig { start: d("2027-01-01"), colours: vec![Colour { id: "a".into(), name: "A".into(), bg: "#000000".into(), months: 1, gap: false }] };
         assert_eq!(name(&c, "2027-03-05", "2027-02-05"), "A");
         assert_eq!(name(&c, "2027-04-05", "2027-02-05"), "too far");
     }

@@ -1,10 +1,10 @@
 import wasmUrl from './rules.wasm?url';
 
 /** The sticker rules. Written in Rust (crates/rules) so the phone and server always agree. */
-export type Colour = { id: string; name: string; bg: string; months: number };
+export type Colour = { id: string; name: string; bg: string; months: number; gap?: boolean };
 export type StickerConfig = { start: string; colours: Colour[] };
 export type Sticker = { id: string; name: string; bg: string; ink: string; start: string; end: string };
-export type Choice = { status: 'ok'; sticker: Sticker } | { status: 'past' } | { status: 'too_far' };
+export type Choice = { status: 'ok'; sticker: Sticker } | { status: 'past' } | { status: 'too_far' } | { status: 'gap' };
 
 type Exports = {
   memory: WebAssembly.Memory;
@@ -36,3 +36,31 @@ export const defaultStickers = (today: string) => call<StickerConfig>({ fn: 'def
 export const stickerProblem = (config: StickerConfig) => call<string | null>({ fn: 'validate', config });
 export const chooseSticker = (config: StickerConfig, date: string, today: string) => call<Choice>({ fn: 'choose', config, date, today });
 export const stickerWindows = (config: StickerConfig, today: string) => call<Sticker[]>({ fn: 'windows', config, today });
+/** Like `stickerWindows`, but with the gaps left by removed colours too. */
+export const stickerSchedule = (config: StickerConfig, today: string) => call<Sticker[]>({ fn: 'schedule', config, today });
+
+/**
+ * The same colours and dates, stored in the order they're shown. As time passes, the first colours
+ * in the list are shown last, for their next turn. Changing one of those in place would move every
+ * colour after it, so always edit this version.
+ */
+export function asShown(config: StickerConfig, today: string): StickerConfig {
+  const periods = stickerSchedule(config, today);
+  if (periods.length !== config.colours.length) return config;
+  return { start: periods[0]!.start, colours: periods.map((p) => config.colours.find((c) => c.id === p.id)!) };
+}
+
+/** Without any gaps after the last colour, which do nothing. */
+export function trimEnd(config: StickerConfig): StickerConfig {
+  return { ...config, colours: config.colours.slice(0, config.colours.findLastIndex((c) => !c.gap) + 1) };
+}
+
+/** Takes one colour out and leaves the rest on the dates they had. Needs `asShown` first. */
+export function withoutColour(config: StickerConfig, id: string, today: string): StickerConfig {
+  const colours = config.colours.map((c) => (c.id === id ? { ...c, gap: true } : c));
+  const first = colours.findIndex((c) => !c.gap);
+  if (first < 0) return config;
+  // Nothing before the start gets a sticker, so gaps at the beginning just make it start later.
+  const start = stickerSchedule(config, today)[first]!.start;
+  return trimEnd({ start, colours: colours.slice(first) });
+}

@@ -667,7 +667,7 @@ function Added({ d }: { d: Draft }) {
           </div>
           {stickers.on && (
             <p style={{ fontSize: 20, fontWeight: 600 }}>
-              {d.dateWaiting ? 'We’ll tell you the sticker colour once the date is read.' : why === 'too_far' ? 'This date is past your last sticker colour. Add more dates in Settings.' : 'No sticker needed.'}
+              {d.dateWaiting ? 'We’ll tell you the sticker colour once the date is read.' : why === 'too_far' ? 'This date is past your last sticker colour. Add more dates in Settings.' : why === 'gap' ? 'No sticker needed. You have no colour for this date.' : 'No sticker needed.'}
             </p>
           )}
           {offline && !d.batchId && <p className="mut">Saved on this phone. It’ll sync when you’re back online.</p>}

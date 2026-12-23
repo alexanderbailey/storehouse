@@ -71,7 +71,7 @@ export function afterReading(reading: Reading | null, type: ExpiryType = 'best_b
   return { reading, byHand: false, expiry: reading.sure ? reading.dates[0]! : null, type: reading.type ?? type, dateWaiting: false };
 }
 
-export type Outcome = { sticker: Sticker | null; why?: 'past' | 'too_far' };
+export type Outcome = { sticker: Sticker | null; why?: 'past' | 'too_far' | 'gap' };
 export function stickerFor(date: string | null, setting: StickerSetting | undefined): Outcome {
   if (!date || !setting?.on) return { sticker: null };
   const c = chooseSticker(setting.config, date, today());

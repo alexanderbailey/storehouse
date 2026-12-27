@@ -405,6 +405,8 @@ function PhotoSaved({ d }: { d: Draft }) {
   );
 }
 
+// Jars tend to be added a shelf at a time, so start the next one with the same choice. A year is the usual advice.
+let sealedFor = 12;
 const MADE = { frozen: 'Frozen', sealed: 'Sealed' };
 
 function Confirm({ d }: { d: Draft }) {
@@ -422,7 +424,7 @@ function Confirm({ d }: { d: Draft }) {
     else patch({ expiry, made: null, dateWaiting: false });
     await next(go, stickers);
   }
-  const useBy = d.made?.months ? addMonths(d.made.on, d.made.months) : null;
+  const useBy = d.made?.by ? d.made.by : d.made?.months ? addMonths(d.made.on, d.made.months) : null;
   const photo = d.datePhotoId && <Photo id={d.datePhotoId} alt="Your photo of the date" className="shot" height={150} />;
 
   if (!d.expiry && d.reading && !d.made)
@@ -449,8 +451,13 @@ function Confirm({ d }: { d: Draft }) {
   // Nothing was made in the future.
   const past = (x: string) => (x > today() ? today() : x);
   const set = (x: string) => patch(d.made ? { made: { ...d.made, on: past(x) } } : { expiry: x });
-  // Home canning is best within a year. How long things last in the freezer varies too much to guess.
-  const make = (how: Made['how']) => d.made?.how === how || patch({ made: { how, on: past(date), months: how === 'sealed' ? 12 : 0 } });
+  // How long things last in the freezer varies too much to guess.
+  const make = (how: Made['how']) => d.made?.how === how || patch({ made: { how, on: past(date), months: how === 'sealed' ? sealedFor : 0, by: null } });
+  const within = (months: number) => {
+    if (d.made!.how === 'sealed') sealedFor = months;
+    patch({ made: { ...d.made!, months, by: null } });
+  };
+  const pickBy = (by: string) => (!by || by >= '2000') && patch({ made: { ...d.made!, by: by || null, ...(!by && { months: 0 }) } });
   const kind = (type: Draft['type']) => patch({ type, made: null, expiry: d.made && d.byHand ? afterReading(null).expiry! : date });
   return (
     <div className="screen">
@@ -496,8 +503,11 @@ function Confirm({ d }: { d: Draft }) {
         {d.made && (
           <div className="stack">
             <span style={{ fontWeight: 600 }}>Use it within</span>
-            <PickMonths sealed={d.made.how === 'sealed'} months={d.made.months} onPick={(months) => patch({ made: { ...d.made!, months } })} />
-            {useBy && <p className="mut">By {full(useBy)}</p>}
+            <PickMonths sealed={d.made.how === 'sealed'} months={d.made.by ? null : d.made.months} onPick={within} />
+            <label className="fld">
+              Or pick a date
+              <input type="date" value={useBy ?? ''} min={d.made.on} max="2099-12-31" onChange={(e) => pickBy(e.target.value)} />
+            </label>
           </div>
         )}
       </div>

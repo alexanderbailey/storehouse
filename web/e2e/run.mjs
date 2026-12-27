@@ -657,7 +657,23 @@ try {
   }
 
   step('home canning goes by the day it was sealed');
-  for (const [on, months, n] of [['2026-10-03', null, 4], ['2025-08-01', 'No date', 1]]) {
+  await a.page.goto(`${URL}/add/scan`);
+  await a.tap('Type it in');
+  await a.page.getByLabel('Name').fill('Beef stew');
+  await a.tap('Looks right');
+  await a.tap('Set by hand');
+  await a.tap('Sealed on');
+  await a.page.getByLabel('Or pick a date').fill('2034-05-20');
+  await a.tap('Date is right');
+  await a.tap(/^Pantry shelf 1/);
+  await a.see('This date is past your last colour');
+  await a.tap(/^Save 1 to/);
+  await a.see('Best before 20 May 2034');
+  await a.tap('Done');
+  await lines('Beef stew').click();
+  await a.tap('Use the last one');
+  await a.tap('All gone. Back to stock');
+  for (const [on, months, n] of [['2026-10-03', '1 year', 4], ['2025-08-01', 'No date', 1]]) {
     await a.page.goto(`${URL}/add/scan`);
     await a.tap('Type it in');
     await a.page.getByLabel('Name').fill('Beef stew');
@@ -666,15 +682,23 @@ try {
     await a.tap('Sealed on');
     await a.see('Sealed today');
     await a.page.getByLabel('Or pick from the calendar').fill(on);
-    if (months) await a.tap(months);
-    else await a.see('By 3 October 2027');
+    if (n === 4) {
+      const by = a.page.getByLabel('Or pick a date');
+      assert.equal(await by.inputValue(), '2027-10-03');
+      await a.tap('10 years');
+      assert.equal(await by.inputValue(), '2036-10-03');
+      await by.fill('2034-05-20');
+      assert.equal(await a.page.getByRole('group', { name: 'Use within' }).locator('[aria-pressed=true]').count(), 0);
+    }
+    await a.page.locator('.scroll').evaluate((e) => e.scrollTo(0, e.scrollHeight));
     await a.shot(`27q-sealed-${n}`);
+    await a.tap(months, true);
     await a.tap('Date is right');
     await a.tap(String(n), true);
     await a.tap(/^Pantry shelf 1/);
-    await a.see(months ? 'There’s no date to go by' : 'Suggested for 3 October 2027');
+    await a.see(n === 1 ? 'There’s no date to go by' : 'Suggested for 3 October 2027');
     await a.tap(`Save ${n} to Pantry shelf 1`);
-    await a.see(months ? 'Sealed 1 August 2025' : 'Grab 4 orange stickers');
+    await a.see(n === 1 ? 'Sealed 1 August 2025' : 'Grab 4 orange stickers');
     await a.tap('Done');
   }
   await a.tap('Expiry', true);

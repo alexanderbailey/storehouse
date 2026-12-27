@@ -79,7 +79,7 @@ impl Stock {
         expiry date and the coloured sticker on it, if any. People can choose any colour or none, so go by the expiry date, not the sticker. 'use_by' dates are about safety: never suggest eating something past one. \
         'best_before' dates are about quality. The same product can have several entries, in different places or with different dates. \
         An open pack has its own entry, where 'open' is roughly how much is left; it's null for sealed ones. 'expiry' already allows for something being \
-        opened, frozen or defrosted; 'printed_expiry' is then the date on the packet.",
+        opened, frozen or defrosted; 'printed_expiry' is then the date on the packet. 'sealed_on' is when something was canned at home.",
         annotations(read_only_hint = true)
     )]
     async fn list_stock(&self, Parameters(f): Parameters<Filter>) -> Result<String, String> {
@@ -171,6 +171,7 @@ struct Entry {
     opened_on: Option<String>,
     printed: Option<String>,
     frozen_on: Option<String>,
+    sealed_on: Option<String>,
     thawed_on: Option<String>,
     photo: bool,
     date_photo: bool,
@@ -179,7 +180,7 @@ struct Entry {
 pub async fn list(app: &App, f: Filter) -> Answer<Value> {
     let (today, _) = today(app).await?;
     let rows: Vec<Entry> = sqlx::query_as(
-        "SELECT b.id, p.name, p.size, p.category, p.barcode, b.qty, b.location, b.expiry, b.expiry_type, b.sticker, b.open, b.opened_on, b.printed, b.frozen_on, b.thawed_on,
+        "SELECT b.id, p.name, p.size, p.category, p.barcode, b.qty, b.location, b.expiry, b.expiry_type, b.sticker, b.open, b.opened_on, b.printed, b.frozen_on, b.thawed_on, b.sealed_on,
                 p.photo_id IS NOT NULL AS photo, b.date_photo_id IS NOT NULL AS date_photo
          FROM batches b JOIN products p ON p.id = b.product_id
          WHERE b.qty > 0 AND p.name != '' ORDER BY b.expiry IS NULL, b.expiry, p.name",
@@ -206,7 +207,7 @@ pub async fn list(app: &App, f: Filter) -> Answer<Value> {
             wanted.then(|| {
                 json!({ "id": e.id, "name": e.name, "size": e.size, "category": e.category, "barcode": e.barcode, "quantity": e.qty,
                     "location": e.location, "expiry": e.expiry, "expiry_type": e.expiry.as_ref().map(|_| e.expiry_type), "days_left": days,
-                    "sticker": sticker, "open": open, "opened_on": e.opened_on, "frozen_on": e.frozen_on, "defrosted_on": e.thawed_on,
+                    "sticker": sticker, "open": open, "opened_on": e.opened_on, "frozen_on": e.frozen_on, "defrosted_on": e.thawed_on, "sealed_on": e.sealed_on,
                     "printed_expiry": printed, "has_photo": e.photo, "has_date_photo": e.date_photo })
             })
         })

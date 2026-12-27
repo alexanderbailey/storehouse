@@ -6,7 +6,7 @@ const DAYS = [1, 2, 3, 5, 7];
 const say = (n: number) => (n === 1 ? '1 day' : `${n} days`);
 
 /** How long something keeps once it's open. 0 means until the printed date. */
-export function PickDays({ days, dated, onPick }: { days: number | null; dated: boolean; onPick: (n: number) => void }) {
+export function PickDays({ days, dated, sealed, onPick }: { days: number | null; dated: boolean; sealed?: boolean; onPick: (n: number) => void }) {
   const [other, setOther] = useState(!!days && !DAYS.includes(days));
   return (
     <div className="stack" role="group" aria-label="Use within">
@@ -32,16 +32,19 @@ export function PickDays({ days, dated, onPick }: { days: number | null; dated: 
         </div>
       )}
       <Opt className="mid" on={days === 0} onClick={() => (setOther(false), onPick(0))}>
-        {dated ? 'Keep the printed date' : 'No limit'}
+        {!dated ? 'No limit' : sealed ? 'Keep the date it has' : 'Keep the printed date'}
       </Opt>
     </div>
   );
 }
 
-/** Roughly how long something frozen stays nice. 0 is no date. */
-export const PickMonths = ({ months, onPick }: { months: number; onPick: (n: number) => void }) => (
+const FROZEN = [[1, '1 month'], [3, '3 months'], [6, '6 months'], [0, 'No date']] as const;
+const SEALED = [[6, '6 months'], [12, '12 months'], [18, '18 months'], [0, 'No date']] as const;
+
+/** Roughly how long something frozen, or canned at home, stays nice. 0 is no date. */
+export const PickMonths = ({ months, sealed, onPick }: { months: number; sealed?: boolean; onPick: (n: number) => void }) => (
   <div className="g2">
-    {([[1, '1 month'], [3, '3 months'], [6, '6 months'], [0, 'No date']] as const).map(([k, label]) => (
+    {(sealed ? SEALED : FROZEN).map(([k, label]) => (
       <Opt key={k} className="mid" on={months === k} onClick={() => onPick(k)}>
         {label}
       </Opt>
@@ -70,9 +73,11 @@ export function PickOpened({ on, onPick }: { on: string; onPick: (d: string) => 
 }
 
 /** Asked when opening something, and remembered for the next one. `opened` also asks when that was. */
-export function Within({ days: known, dated, opened, due, onSave, onClose }: {
+export function Within({ days: known, dated, sealed, opened, due, onSave, onClose }: {
   days: number | null;
   dated: boolean;
+  /** Canned at home, so there's no packet to go by. */
+  sealed: boolean;
   opened?: string;
   /** The date it would end up with. */
   due: (days: number, on: string) => string | null;
@@ -91,7 +96,7 @@ export function Within({ days: known, dated, opened, due, onSave, onClose }: {
             <Icon name="cross" />
           </button>
         </div>
-        <PickDays days={days} dated={dated} onPick={setDays} />
+        <PickDays days={days} dated={dated} sealed={sealed} onPick={setDays} />
         {opened && (
           <>
             <b style={{ fontWeight: 600, marginTop: 6 }}>When was it opened?</b>
@@ -99,7 +104,7 @@ export function Within({ days: known, dated, opened, due, onSave, onClose }: {
           </>
         )}
         <p className="mut" style={{ fontSize: 17 }} aria-live="polite">
-          {days === null ? 'The packet usually says. We’ll remember it for next time.' : date ? `That makes it ${full(date)}.` : 'It won’t have a date.'}
+          {days === null ? (sealed ? 'Keep it in the fridge once it’s open. We’ll remember this for next time.' : 'The packet usually says. We’ll remember it for next time.') : date ? `That makes it ${full(date)}.` : 'It won’t have a date.'}
         </p>
         <button type="button" className="b b1" disabled={days === null} onClick={() => days !== null && onSave(days, on)}>
           {opened ? 'Save' : 'Open it'}

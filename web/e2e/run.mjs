@@ -656,6 +656,57 @@ try {
     await a.page.waitForURL(`${URL}/`);
   }
 
+  step('home canning goes by the day it was sealed');
+  for (const [on, months, n] of [['2026-10-03', null, 4], ['2025-08-01', 'No date', 1]]) {
+    await a.page.goto(`${URL}/add/scan`);
+    await a.tap('Type it in');
+    await a.page.getByLabel('Name').fill('Beef stew');
+    await a.tap('Looks right');
+    await a.tap('Set by hand');
+    await a.tap('Sealed on');
+    await a.see('Sealed today');
+    await a.page.getByLabel('Or pick from the calendar').fill(on);
+    if (months) await a.tap(months);
+    else await a.see('By 3 October 2027');
+    await a.shot(`27q-sealed-${n}`);
+    await a.tap('Date is right');
+    await a.tap(String(n), true);
+    await a.tap(/^Pantry shelf 1/);
+    await a.see(months ? 'There’s no date to go by' : 'Suggested for 3 October 2027');
+    await a.tap(`Save ${n} to Pantry shelf 1`);
+    await a.see(months ? 'Sealed 1 August 2025' : 'Grab 4 orange stickers');
+    await a.tap('Done');
+  }
+  await a.tap('Expiry', true);
+  await a.tap('Sealed at home');
+  await a.tap('Show 2 items');
+  await a.page.waitForFunction(() => document.querySelectorAll('button.row').length === 2);
+  assert.deepEqual((await lines('Beef stew').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ')), ['Orange Beef stew 4 Pantry shelf 1, sealed 3 Oct 3 Oct 2027', 'Beef stew 1 Pantry shelf 1 Sealed 1 Aug 2025']);
+  await a.shot('27r-sealed-list');
+  await lines('Beef stew').first().click();
+  await a.see('Sealed 3 October 2026');
+  await a.shot('27s-sealed-item');
+  assert.equal(await a.page.getByRole('button', { name: /^Freeze/ }).count(), 0, 'jars stay out of the freezer');
+  await a.tap('Open one');
+  await a.see('Keep it in the fridge once it’s open.');
+  await a.tap('3 days', true);
+  await a.tap('Open it', true);
+  await a.see('Use by 25 December 2026');
+  await a.page.goto(URL);
+  await lines('Open, nearly full').filter({ hasText: 'Beef stew' }).click();
+  await a.see('Best before 3 October 2027 until opened');
+  await a.shot('27t-sealed-open');
+  await a.tap('Edit');
+  assert.equal(await a.page.getByLabel(/^Sealed on/).inputValue(), '2026-10-03');
+  await a.tap('Cancel');
+  for (let i = 0; i < 3; i++) {
+    await a.page.goto(URL);
+    await lines('Beef stew').first().click();
+    await a.tap('Edit');
+    await a.tap('Remove from stock');
+    await a.page.waitForURL(`${URL}/`);
+  }
+
   step('move some of something to another place, then put it back');
   await a.page.goto(URL);
   const beans = (where) => a.page.locator('button.row', { hasText: 'Heinz Baked beans' }).filter({ hasText: where }).first();

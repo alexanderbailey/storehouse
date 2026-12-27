@@ -4,6 +4,10 @@ import { today } from '../dates';
 import { afterOpening, isFreezer } from '../keep';
 import { commit, db, sameSticker, stickerOf, uuid, type Batch, type ExpiryType, type Left, type Product, type Reading, type StickerSetting, type What } from '../db';
 
+/** Frozen or canned at home on a day, to use within some months of it, or 0 for no date. */
+export type Made = { how: 'frozen' | 'sealed'; on: string; months: number };
+const madeOn = (d: Draft, how: Made['how']) => (d.made?.how === how ? d.made.on : null);
+
 /** The item being added, kept while moving between screens. */
 export type Draft = {
   /** Set when we're giving a date to something already in stock. */
@@ -20,10 +24,8 @@ export type Draft = {
   message?: string;
   expiry: string | null;
   type: ExpiryType;
-  /** Set when it goes by the day it was frozen, as homemade things do. */
-  frozenOn: string | null;
-  /** Months to use it within, or 0 for no date. */
-  frozenFor: number;
+  /** Set when it goes by the day it was made, as homemade things do. */
+  made: Made | null;
   datePhotoId: string | null;
   dateWaiting: boolean;
   reading: Reading | null;
@@ -46,7 +48,7 @@ export type Draft = {
 
 const blank = (): Draft => ({
   barcode: null, name: '', size: '', category: '', photoId: null, labelWaiting: false, source: 'typed',
-  expiry: null, type: 'best_before', frozenOn: null, frozenFor: 0, datePhotoId: null, dateWaiting: false, reading: null, byHand: false,
+  expiry: null, type: 'best_before', made: null, datePhotoId: null, dateWaiting: false, reading: null, byHand: false,
   qty: 1, open: null, openedOn: null, within: null, due: null, location: '', wore: null, saved: false,
 });
 
@@ -83,8 +85,8 @@ const endOfNextYear = () => `${Number(today().slice(0, 4)) + 1}-12-31`;
 
 /** What the date screen should start with, given what was read from the photo. */
 export function afterReading(reading: Reading | null, type: ExpiryType = 'best_before'): Partial<Draft> {
-  if (!reading?.dates.length) return { reading: null, byHand: true, frozenOn: null, expiry: endOfNextYear(), type, dateWaiting: false };
-  return { reading, byHand: false, frozenOn: null, expiry: reading.sure ? reading.dates[0]! : null, type: reading.type ?? type, dateWaiting: false };
+  if (!reading?.dates.length) return { reading: null, byHand: true, made: null, expiry: endOfNextYear(), type, dateWaiting: false };
+  return { reading, byHand: false, made: null, expiry: reading.sure ? reading.dates[0]! : null, type: reading.type ?? type, dateWaiting: false };
 }
 
 /** The colour the household's settings give a date. */
@@ -127,8 +129,8 @@ export async function save(d: Draft, setting: StickerSetting | undefined) {
   if (d.batchId) {
     // It may have been opened while its date was still to be read.
     const b = await db.batches.get(d.batchId);
-    const fields = { expiry: d.expiry, expiry_type: d.type, date_state, printed: null, ...(d.frozenOn && { frozen_on: d.frozenOn }) } as const;
-    const limit = b?.open && b.opened_on && d.within && !d.frozenOn ? afterOpening(fields, b.opened_on, d.within) : null;
+    const fields = { expiry: d.expiry, expiry_type: d.type, date_state, printed: null, ...(d.made && { frozen_on: madeOn(d, 'frozen'), sealed_on: madeOn(d, 'sealed') }) } as const;
+    const limit = b?.open && b.opened_on && d.within && d.made?.how !== 'frozen' ? afterOpening(fields, b.opened_on, d.within) : null;
     await commit({ kind: 'batch_edit', target: d.batchId, fields: { ...fields, ...limit, sticker: worn } });
     patch({ saved: true, due: limit?.printed ? limit.expiry : null });
     return;
@@ -158,9 +160,9 @@ export async function save(d: Draft, setting: StickerSetting | undefined) {
     (await db.batches
       .where('product_id')
       .equals(product.id)
-      .filter((b) => b.qty > 0 && !b.open && !b.printed && (b.frozen_on ?? null) === d.frozenOn && b.date_state === date_state && b.expiry === d.expiry && (!d.expiry || b.expiry_type === d.type) && same(b.location, d.location) && sameSticker(stickerOf(b), sticker))
+      .filter((b) => b.qty > 0 && !b.open && !b.printed && (b.frozen_on ?? null) === madeOn(d, 'frozen') && (b.sealed_on ?? null) === madeOn(d, 'sealed') && b.date_state === date_state && b.expiry === d.expiry && (!d.expiry || b.expiry_type === d.type) && same(b.location, d.location) && sameSticker(stickerOf(b), sticker))
       .first());
-  const opened_on = d.open && d.within && !d.frozenOn ? (d.openedOn ?? today()) : null;
+  const opened_on = d.open && d.within && d.made?.how !== 'frozen' ? (d.openedOn ?? today()) : null;
   const limit = opened_on && !d.dateWaiting ? afterOpening({ expiry: d.expiry, expiry_type: d.type, date_state }, opened_on, d.within!) : null;
   if (twin) todo.push({ kind: 'batch_qty', target: twin.id, delta: d.qty, reason: 'added' });
   else
@@ -168,7 +170,7 @@ export async function save(d: Draft, setting: StickerSetting | undefined) {
       kind: 'batch_add',
       batch: {
         id: uuid(), product_id: product.id, location: d.location.trim(), qty: d.open ? 1 : d.qty, expiry: d.expiry, expiry_type: d.type, date_state, date_photo_id: d.datePhotoId, sticker: worn,
-        open: d.open, opened_on, frozen_on: d.frozenOn, ...limit,
+        open: d.open, opened_on, frozen_on: madeOn(d, 'frozen'), sealed_on: madeOn(d, 'sealed'), ...limit,
       },
     });
   await commit(...todo);

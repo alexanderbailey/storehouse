@@ -37,7 +37,7 @@ export const whenThawed = (b: Dated, days: number) => ({
   ...dates({ expiry: addDays(today(), days), type: 'use_by' }, keep(b)), frozen_on: null, thawed_on: today(),
 });
 
-const COPIED = ['product_id', 'location', 'expiry', 'expiry_type', 'date_state', 'date_photo_id', 'sticker', 'open', 'opened_on', 'printed', 'frozen_on', 'thawed_on'] as const;
+const COPIED = ['product_id', 'location', 'expiry', 'expiry_type', 'date_state', 'date_photo_id', 'sticker', 'open', 'opened_on', 'printed', 'frozen_on', 'thawed_on', 'sealed_on'] as const;
 
 /** Changes some or all of an entry. Part of one becomes an entry of its own. Also gives what would undo it. */
 export function change(b: Batch, n: number, fields: Partial<Omit<NewBatch, 'id' | 'qty'>>, id: string): { todo: What[]; back: What[] } {

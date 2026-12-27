@@ -20,7 +20,7 @@ Status: built. See README.md to run it.
 
 - Everything can also be typed in by hand.
 - Any supplies can be added, not just food. Each item has a category, and the expiry date is optional.
-- Each date is marked as "best before", "use by", "frozen on" or "sealed on" (for home canning). Homemade things usually have only the day they were frozen or sealed, with a rough date to use them by if wanted. For canning that starts at a year.
+- Each date is marked as "best before", "use by", "frozen on" or "sealed on" (for home canning). Homemade things usually have only the day they were frozen or sealed, with a rough date to use them by if wanted. For canning that starts at a year, and can be many.
 - Items with the same expiry date share one entry (6 tins, one entry). A different date gets its own entry.
 
 ## Stickers (optional)

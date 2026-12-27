@@ -4,8 +4,8 @@ import { today } from '../dates';
 import { afterOpening, isFreezer } from '../keep';
 import { commit, db, sameSticker, stickerOf, uuid, type Batch, type ExpiryType, type Left, type Product, type Reading, type StickerSetting, type What } from '../db';
 
-/** Frozen or canned at home on a day, to use within some months of it, or 0 for no date. */
-export type Made = { how: 'frozen' | 'sealed'; on: string; months: number };
+/** Frozen or canned at home on a day, to use within some months of it, or 0 for no date. `by` is a date of their own instead. */
+export type Made = { how: 'frozen' | 'sealed'; on: string; months: number; by: string | null };
 const madeOn = (d: Draft, how: Made['how']) => (d.made?.how === how ? d.made.on : null);
 
 /** The item being added, kept while moving between screens. */

@@ -39,11 +39,11 @@ export function PickDays({ days, dated, sealed, onPick }: { days: number | null;
 }
 
 const FROZEN = [[1, '1 month'], [3, '3 months'], [6, '6 months'], [0, 'No date']] as const;
-const SEALED = [[6, '6 months'], [12, '12 months'], [18, '18 months'], [0, 'No date']] as const;
+const SEALED = [[12, '1 year'], [24, '2 years'], [36, '3 years'], [60, '5 years'], [120, '10 years'], [0, 'No date']] as const;
 
-/** Roughly how long something frozen, or canned at home, stays nice. 0 is no date. */
-export const PickMonths = ({ months, sealed, onPick }: { months: number; sealed?: boolean; onPick: (n: number) => void }) => (
-  <div className="g2">
+/** Roughly how long something frozen, or canned at home, stays nice. 0 is no date, and null is one of their own. */
+export const PickMonths = ({ months, sealed, onPick }: { months: number | null; sealed?: boolean; onPick: (n: number) => void }) => (
+  <div className={sealed ? 'g3' : 'g2'} role="group" aria-label="Use within">
     {(sealed ? SEALED : FROZEN).map(([k, label]) => (
       <Opt key={k} className="mid" on={months === k} onClick={() => onPick(k)}>
         {label}

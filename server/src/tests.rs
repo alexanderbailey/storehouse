@@ -582,7 +582,7 @@ async fn opening_and_freezing_keep_the_printed_date() {
     let printed = r#"{"expiry":"2027-03-14","type":"best_before"}"#;
     changes.extend([
         edit("k1", "product_edit", "p1", json!({ "use_within": 3 })),
-        edit("k2", "batch_edit", "b1", json!({ "expiry": "2026-12-26", "expiry_type": "use_by", "printed": printed, "frozen_on": "2026-12-23" })),
+        edit("k2", "batch_edit", "b1", json!({ "expiry": "2026-12-26", "expiry_type": "use_by", "printed": printed, "frozen_on": "2026-12-23", "sealed_on": "2026-10-03" })),
         edit("k3", "product_edit", "p1", json!({ "use_within": "soon" })),
         edit("k4", "product_edit", "p1", json!({ "use_within": -1 })),
         edit("k5", "batch_edit", "b1", json!({ "printed": "2027-03-14" })),
@@ -594,7 +594,7 @@ async fn opening_and_freezing_keep_the_printed_date() {
     assert_eq!(refused, ["k3", "k4", "k5", "k6", "k7"]);
     assert_eq!((&v["products"][0]["use_within"], &v["batches"][0]["printed"]), (&json!(3), &json!(printed)));
     let item = &crate::mcp::list(&app, Default::default()).await.unwrap()["items"][0];
-    assert_eq!((&item["expiry"], &item["printed_expiry"], &item["frozen_on"]), (&json!("2026-12-26"), &json!("2027-03-14"), &json!("2026-12-23")));
+    assert_eq!((&item["expiry"], &item["printed_expiry"], &item["frozen_on"], &item["sealed_on"]), (&json!("2026-12-26"), &json!("2027-03-14"), &json!("2026-12-23"), &json!("2026-10-03")));
     // Forgetting it again.
     let v = sync(&app, &me, 0, vec![edit("k8", "product_edit", "p1", json!({ "use_within": null }))]).await;
     assert_eq!(v["products"][0]["use_within"], Value::Null);

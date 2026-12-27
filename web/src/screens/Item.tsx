@@ -33,6 +33,7 @@ export function Item() {
   // Frozen things keep either way, and a date still to be read is dealt with once it has been.
   const limited = dateKnown(item) && !item.frozen_on;
   const printed = printedOf(item);
+  const made = item.frozen_on ?? item.sealed_on;
   const take = async () => {
     // An open pack goes all at once, whatever was left.
     const n = item.open ? item.qty : 1;
@@ -89,10 +90,10 @@ export function Item() {
           </div>
           <div className="card stack" style={{ gap: 4 }}>
             <span className="mut" style={{ fontSize: 16, fontWeight: 600 }}>
-              {item.expiry ? (item.expiry_type === 'use_by' ? 'Use by' : 'Best before') : item.frozen_on ? 'Frozen' : 'Expiry'}
+              {item.expiry ? (item.expiry_type === 'use_by' ? 'Use by' : 'Best before') : item.frozen_on ? 'Frozen' : item.sealed_on ? 'Sealed' : 'Expiry'}
             </span>
             <b className="cond" style={{ fontSize: 27, lineHeight: 1.08 }}>
-              {item.expiry ? full(item.expiry) : item.frozen_on ? full(item.frozen_on) : item.date_state === 'waiting' ? 'Waiting to be read' : item.date_state === 'check' ? 'Needs checking' : 'No date'}
+              {item.expiry ? full(item.expiry) : made ? full(made) : item.date_state === 'waiting' ? 'Waiting to be read' : item.date_state === 'check' ? 'Needs checking' : 'No date'}
             </b>
             {item.expiry && (
               <span style={{ fontSize: 17 }}>
@@ -100,10 +101,11 @@ export function Item() {
               </span>
             )}
             {item.frozen_on && <span style={{ fontSize: 17 }}>{item.expiry ? `Frozen ${full(item.frozen_on)}` : relative(item.frozen_on)}</span>}
+            {item.sealed_on && <span style={{ fontSize: 17 }}>{item.expiry || item.frozen_on ? `Sealed ${full(item.sealed_on)}` : relative(item.sealed_on)}</span>}
             {item.thawed_on && <span style={{ fontSize: 17 }}>Defrosted {full(item.thawed_on)}</span>}
             {printed?.expiry && (
               <span className="mut" style={{ fontSize: 16 }}>
-                Printed date {full(printed.expiry)}
+                {item.sealed_on ? 'Best before' : 'Printed date'} {full(printed.expiry)}{item.sealed_on && ' until opened'}
               </span>
             )}
           </div>
@@ -181,6 +183,7 @@ export function Item() {
       {asking && (
         <Within
           days={p.use_within ?? null}
+          sealed={!!item.sealed_on}
           dated={!!(printed ?? item).expiry}
           opened={item.open ? (item.opened_on ?? today()) : undefined}
           due={(days, on) => afterOpening(item, on, days).expiry}
@@ -219,7 +222,7 @@ function Move({ item, items }: { item: Entry; items: Entry[] }) {
     // The same thing with the same date and sticker already there: add to it, as adding stock does.
     const twin = items.find(
       (b) =>
-        !item.open && !b.open && !item.printed && !b.printed && (item.frozen_on ?? null) === (b.frozen_on ?? null) && b.id !== item.id && b.product_id === item.product_id && b.qty > 0 && sameText(b.location, dest) && b.date_state === item.date_state &&
+        !item.open && !b.open && !item.printed && !b.printed && (item.frozen_on ?? null) === (b.frozen_on ?? null) && (item.sealed_on ?? null) === (b.sealed_on ?? null) && b.id !== item.id && b.product_id === item.product_id && b.qty > 0 && sameText(b.location, dest) && b.date_state === item.date_state &&
         b.expiry === item.expiry && (!item.expiry || b.expiry_type === item.expiry_type) && sameSticker(stickerOf(b), worn),
     );
     const todo: What[] = twin
@@ -265,7 +268,7 @@ export function EditItem() {
 function Form({ item }: { item: Entry }) {
   const go = useNavigate();
   const p = item.product;
-  const [e, setE] = useState({ name: p.name, size: p.size, category: p.category, qty: String(item.qty), expiry: item.expiry ?? '', type: item.expiry_type, location: item.location, open: item.open ?? null, frozen: item.frozen_on ?? '' });
+  const [e, setE] = useState({ name: p.name, size: p.size, category: p.category, qty: String(item.qty), expiry: item.expiry ?? '', type: item.expiry_type, location: item.location, open: item.open ?? null, frozen: item.frozen_on ?? '', sealed: item.sealed_on ?? '' });
   const set = (v: Partial<typeof e>) => setE({ ...e, ...v });
   const [photo, setPhoto] = useState(p.photo_id);
   const [photoProblem, setPhotoProblem] = useState('');
@@ -298,6 +301,7 @@ function Form({ item }: { item: Entry }) {
       ...(e.open !== (item.open ?? null) && { open: e.open, ...(!e.open && { opened_on: null }) }),
       ...(dateChanged && { expiry: e.expiry || null, date_state: e.expiry ? ('set' as const) : ('none' as const), ...(!item.frozen_on && !item.thawed_on && { printed: null }) }),
       ...(sealed && afterOpening(item, today(), 0)),
+      ...((e.sealed || null) !== (item.sealed_on ?? null) && { sealed_on: e.sealed || null }),
       ...((e.frozen || null) !== (item.frozen_on ?? null) && { frozen_on: e.frozen || null, ...(!e.frozen && item.printed && !dateChanged && afterOpening(item, today(), 0)) }),
     };
     if (Object.keys(batch).length) todo.push({ kind: 'batch_edit', target: item.id, fields: batch });
@@ -361,6 +365,12 @@ function Form({ item }: { item: Entry }) {
           <label className="fld">
             Frozen on
             <input type="date" min="2000-01-01" max={today()} value={e.frozen} onChange={(x) => set({ frozen: x.target.value })} />
+          </label>
+        )}
+        {(item.sealed_on || !p.barcode) && (
+          <label className="fld">
+            Sealed on, if you canned it at home
+            <input type="date" min="2000-01-01" max={today()} value={e.sealed} onChange={(x) => set({ sealed: x.target.value })} />
           </label>
         )}
         <div className="g2">

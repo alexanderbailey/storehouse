@@ -125,7 +125,7 @@ export function Stock() {
                     )}
                     <br />
                     {b.location}
-                    {b.frozen_on && b.expiry && `, frozen ${dayMonth(b.frozen_on)}`}
+                    {b.expiry && (b.frozen_on ? `, frozen ${dayMonth(b.frozen_on)}` : b.sealed_on && !b.open && `, sealed ${dayMonth(b.sealed_on)}`)}
                   </span>
                   {offline && waiting?.has(b.id) && (
                     <span className="meta" style={{ color: 'var(--ink)', fontWeight: 600 }}>
@@ -178,6 +178,7 @@ export function Stock() {
         <Expiry
           value={f.exp ?? ''}
           colours={stickers.on ? stickerWindows(stickers.config, today()) : []}
+          jars={items.some((b) => b.sealed_on) || f.exp === 'Sealed at home'}
           count={(v) => found([...active.filter(([k]) => k !== 'exp'), ...(v ? [['exp', v] as [Key, string]] : [])]).length}
           onPick={(exp) => (update({ f: { ...f, exp } }), setOpen(null))}
           onClose={() => setOpen(null)}
@@ -201,6 +202,6 @@ export function Stock() {
   );
 }
 
-/** Dates needing attention first, then soonest expiry, then what's been frozen longest, then undated things by name. */
+/** Dates needing attention first, then soonest expiry, then what's been frozen or sealed longest, then undated things by name. */
 const rank = (b: Item) =>
-  (b.date_state === 'check' ? '0' : b.date_state === 'waiting' ? '1' : b.expiry ? `2${b.expiry}` : `3${b.frozen_on ?? '9'}`) + b.product.name.toLowerCase();
+  (b.date_state === 'check' ? '0' : b.date_state === 'waiting' ? '1' : b.expiry ? `2${b.expiry}` : `3${b.frozen_on ?? b.sealed_on ?? '9'}`) + b.product.name.toLowerCase();

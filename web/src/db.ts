@@ -36,6 +36,8 @@ export type Batch = {
   /** The date it had before it was opened, frozen or defrosted. See keep.ts. */
   printed?: string | null;
   frozen_on?: string | null;
+  /** The day it was canned at home. */
+  sealed_on?: string | null;
   thawed_on?: string | null;
   created_at: number;
   last_reason: string;

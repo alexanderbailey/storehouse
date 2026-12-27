@@ -7,9 +7,9 @@ import { HowMany, nameOf, Opt, PickPlace, placesOf, Top, useItem, useItems, type
 import { tell } from './Item';
 import { PickMonths } from './Within';
 
-/** Tins and washing powder don't go in the freezer, and defrosted food shouldn't go back in. */
+/** Tins, jars and washing powder don't go in the freezer, and defrosted food shouldn't go back in. */
 export const canFreeze = (b: Item) =>
-  b.qty > 0 && dateKnown(b) && !b.frozen_on && !b.thawed_on && !isFreezer(b.location) && !['Tins', 'Supplies'].includes(b.product.category) &&
+  b.qty > 0 && dateKnown(b) && !b.frozen_on && !b.thawed_on && (!b.sealed_on || !!b.open) && !isFreezer(b.location) && !['Tins', 'Supplies'].includes(b.product.category) &&
   !(b.expiry_type === 'use_by' && !!b.expiry && b.expiry < today());
 export const canThaw = (b: Item) => b.qty > 0 && dateKnown(b) && (!!b.frozen_on || isFreezer(b.location));
 

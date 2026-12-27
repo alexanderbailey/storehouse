@@ -14,6 +14,7 @@ const SOON: Record<string, () => Range> = {
 };
 const OTHER: Record<string, (b: Item) => boolean> = {
   Frozen: (b) => !!b.frozen_on,
+  'Sealed at home': (b) => !!b.sealed_on,
   'No date': (b) => b.date_state === 'none',
 };
 
@@ -38,7 +39,7 @@ export function expiryLabel(v: string) {
 }
 
 /** Nothing here looks at stickers. The colours are only a quick way to fill in the dates they stand for. */
-export function Expiry({ value, colours, count, onPick, onClose }: { value: string; colours: Sticker[]; count: (v: string) => number; onPick: (v: string) => void; onClose: () => void }) {
+export function Expiry({ value, colours, jars, count, onPick, onClose }: { value: string; colours: Sticker[]; jars: boolean; count: (v: string) => number; onPick: (v: string) => void; onClose: () => void }) {
   const [v, setV] = useState(value);
   const range = rangeOf(v);
   const backwards = !!range.from && !!range.to && range.from > range.to;
@@ -46,7 +47,7 @@ export function Expiry({ value, colours, count, onPick, onClose }: { value: stri
   return (
     <Sheet title="Expiry" onClose={onClose}>
       <div className="g2">
-        {[...Object.keys(SOON), ...Object.keys(OTHER)].map((name) => (
+        {[...Object.keys(SOON), ...Object.keys(OTHER)].filter((name) => jars || name !== 'Sealed at home').map((name) => (
           <Opt key={name} className="mid" on={v === name} onClick={() => setV(name)}>
             {name}
           </Opt>

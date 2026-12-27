@@ -108,6 +108,8 @@ struct Batch {
     printed: Option<String>,
     #[serde(default)]
     frozen_on: Option<String>,
+    /// The day it was canned at home.
+    sealed_on: Option<String>,
     #[serde(default)]
     thawed_on: Option<String>,
     #[serde(default)]
@@ -158,7 +160,7 @@ pub async fn handler(State(app): State<App>, user: User, Json(req): Json<Request
     let products: Vec<Product> =
         sqlx::query_as("SELECT id, barcode, name, size, category, photo_id, label_state, use_within FROM products WHERE rev > ?").bind(req.cursor).fetch_all(&mut *tx).await?;
     let batches: Vec<Batch> = sqlx::query_as(
-        "SELECT id, product_id, location, qty, expiry, expiry_type, date_state, date_photo_id, date_reading, sticker, open, opened_on, printed, frozen_on, thawed_on,
+        "SELECT id, product_id, location, qty, expiry, expiry_type, date_state, date_photo_id, date_reading, sticker, open, opened_on, printed, frozen_on, thawed_on, sealed_on,
                 created_at, last_reason, last_by, last_at
          FROM batches WHERE rev > ?",
     )
@@ -216,7 +218,8 @@ async fn apply(c: &mut SqliteConnection, user: &User, change: Change, rev: i64) 
                 .and_then(|_| check_field("opened_on", &json!(b.opened_on)))
                 .and_then(|_| check_field("printed", &json!(b.printed)))
                 .and_then(|_| check_field("frozen_on", &json!(b.frozen_on)))
-                .and_then(|_| check_field("thawed_on", &json!(b.thawed_on)));
+                .and_then(|_| check_field("thawed_on", &json!(b.thawed_on)))
+                .and_then(|_| check_field("sealed_on", &json!(b.sealed_on)));
             if let Err(e) = checked {
                 return Ok(Err(e));
             }
@@ -224,8 +227,8 @@ async fn apply(c: &mut SqliteConnection, user: &User, change: Change, rev: i64) 
                 return Ok(Err("unknown product".into()));
             }
             sqlx::query(
-                "INSERT OR IGNORE INTO batches (id, product_id, location, qty, expiry, expiry_type, date_state, date_photo_id, sticker, open, opened_on, printed, frozen_on, thawed_on, created_at, last_reason, last_by, last_at, rev)
-                 VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT OR IGNORE INTO batches (id, product_id, location, qty, expiry, expiry_type, date_state, date_photo_id, sticker, open, opened_on, printed, frozen_on, thawed_on, sealed_on, created_at, last_reason, last_by, last_at, rev)
+                 VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(&b.id)
             .bind(b.product_id)
@@ -240,6 +243,7 @@ async fn apply(c: &mut SqliteConnection, user: &User, change: Change, rev: i64) 
             .bind(b.printed)
             .bind(b.frozen_on)
             .bind(b.thawed_on)
+            .bind(b.sealed_on)
             .bind(at)
             .bind(reason.name())
             .bind(&user.name)
@@ -356,6 +360,7 @@ fn update_sql(table: &str, field: &str) -> Option<&'static str> {
         ("batches", "opened_on") => "UPDATE batches SET opened_on = ? WHERE id = ?",
         ("products", "use_within") => "UPDATE products SET use_within = ? WHERE id = ?",
         ("batches", "printed") => "UPDATE batches SET printed = ? WHERE id = ?",
+        ("batches", "sealed_on") => "UPDATE batches SET sealed_on = ? WHERE id = ?",
         ("batches", "frozen_on") => "UPDATE batches SET frozen_on = ? WHERE id = ?",
         ("batches", "thawed_on") => "UPDATE batches SET thawed_on = ? WHERE id = ?",
         _ => return None,
@@ -377,7 +382,7 @@ fn check_field(field: &str, v: &Value) -> Applied {
                     p.as_object().is_some_and(|o| o.len() == 2) && check_field("expiry", &p["expiry"]).is_ok() && check_field("expiry_type", &p["type"]).is_ok()
                 })
         }
-        "expiry" | "opened_on" | "frozen_on" | "thawed_on" => v.is_null() || v.as_str().is_some_and(|s| s.len() == 10 && s.parse::<chrono::NaiveDate>().is_ok()),
+        "expiry" | "opened_on" | "frozen_on" | "thawed_on" | "sealed_on" => v.is_null() || v.as_str().is_some_and(|s| s.len() == 10 && s.parse::<chrono::NaiveDate>().is_ok()),
         "expiry_type" => one_of(&["best_before", "use_by"]),
         "date_state" => one_of(&["set", "none", "waiting", "check"]),
         "label_state" => one_of(&["set", "waiting"]),

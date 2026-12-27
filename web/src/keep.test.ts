@@ -38,6 +38,11 @@ test('something homemade has no printed date to go back to', () => {
   const chilli = item('2027-01-12', 'best_before', { frozen_on: '2026-10-12' });
   expect(whenThawed(chilli, 1)).toMatchObject({ expiry: '2026-12-24', printed: '{"expiry":null,"type":"best_before"}', frozen_on: null });
 });
+test('a home-canned jar keeps for days once open, and remembers its own date', () => {
+  const stew = item('2027-10-03', 'best_before', { sealed_on: '2026-10-03' });
+  expect(afterOpening(stew, on, 3)).toMatchObject({ expiry: '2026-12-26', expiry_type: 'use_by', printed: '{"expiry":"2027-10-03","type":"best_before"}' });
+  expect(afterOpening({ ...stew, expiry: null, date_state: 'none' }, on, 3)).toMatchObject({ expiry: '2026-12-26', printed: '{"expiry":null,"type":"best_before"}' });
+});
 test('changing part of an entry splits it, and undoing puts everything back', () => {
   const six = item('2026-12-24', 'use_by', { qty: 6, sticker: 's' });
   const some = change(six, 2, whenFrozen(six, 3), 'new');

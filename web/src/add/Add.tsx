@@ -9,7 +9,7 @@ import { db, sameSticker, type Reading, type StickerSetting } from '../db';
 import { Icon, Opt, Photo, PickLeft, Top, useItems, useMe, useStickers, type Item } from '../ui';
 import { noteFor, StickerBar } from '../screens/Sticker';
 import { PickDays, PickMonths, PickOpened } from '../screens/Within';
-import { addedCount, afterReading, chooseFor, draftFromBatch, fromProduct, getDraft, keepPhoto, knownProduct, patch, resetCount, save, start, stickerFor, useDraft, type Draft } from './draft';
+import { addedCount, afterReading, chooseFor, draftFromBatch, fromProduct, getDraft, keepPhoto, knownProduct, patch, resetCount, save, start, stickerFor, useDraft, type Draft, type Made } from './draft';
 
 export const CATEGORIES = ['Tins', 'Dry goods', 'Drinks', 'Spreads', 'Chilled', 'Supplies'];
 
@@ -368,7 +368,7 @@ function Expiry({ d }: { d: Draft }) {
           Set by hand
         </button>
         <button type="button" className="shut" aria-label="Take photo of the date" disabled={s.busy || cam.state !== 'live'} onClick={s.shoot} />
-        <button type="button" className="b" disabled={s.busy} onClick={() => (patch({ expiry: null, frozenOn: null, datePhotoId: null, dateWaiting: false, reading: null }), go('/add/quantity'))}>
+        <button type="button" className="b" disabled={s.busy} onClick={() => (patch({ expiry: null, made: null, datePhotoId: null, dateWaiting: false, reading: null }), go('/add/quantity'))}>
           No date
         </button>
       </div>
@@ -405,6 +405,8 @@ function PhotoSaved({ d }: { d: Draft }) {
   );
 }
 
+const MADE = { frozen: 'Frozen', sealed: 'Sealed' };
+
 function Confirm({ d }: { d: Draft }) {
   const go = useNavigate();
   const stickers = useStickers();
@@ -416,14 +418,14 @@ function Confirm({ d }: { d: Draft }) {
     setEditing(true);
   };
   async function finish(expiry: string | null) {
-    if (expiry && d.frozenOn) patch({ expiry: useBy, type: 'best_before', dateWaiting: false });
-    else patch({ expiry, frozenOn: null, dateWaiting: false });
+    if (expiry && d.made) patch({ expiry: useBy, type: 'best_before', dateWaiting: false });
+    else patch({ expiry, made: null, dateWaiting: false });
     await next(go, stickers);
   }
-  const useBy = d.frozenOn && d.frozenFor ? addMonths(d.frozenOn, d.frozenFor) : null;
+  const useBy = d.made?.months ? addMonths(d.made.on, d.made.months) : null;
   const photo = d.datePhotoId && <Photo id={d.datePhotoId} alt="Your photo of the date" className="shot" height={150} />;
 
-  if (!d.expiry && d.reading && !d.frozenOn)
+  if (!d.expiry && d.reading && !d.made)
     return (
       <div className="screen">
         <Top title="Which date is it?" onBack={back} />
@@ -443,14 +445,17 @@ function Confirm({ d }: { d: Draft }) {
         </div>
       </div>
     );
-  const date = d.frozenOn ?? d.expiry ?? afterReading(null).expiry!;
-  // Nothing was frozen in the future.
-  const set = (x: string) => patch(d.frozenOn ? { frozenOn: x > today() ? today() : x } : { expiry: x });
-  const kind = (type: Draft['type']) => patch({ type, frozenOn: null, expiry: d.frozenOn && d.byHand ? afterReading(null).expiry! : date });
+  const date = d.made?.on ?? d.expiry ?? afterReading(null).expiry!;
+  // Nothing was made in the future.
+  const past = (x: string) => (x > today() ? today() : x);
+  const set = (x: string) => patch(d.made ? { made: { ...d.made, on: past(x) } } : { expiry: x });
+  // Home canning is best within a year. How long things last in the freezer varies too much to guess.
+  const make = (how: Made['how']) => d.made?.how === how || patch({ made: { how, on: past(date), months: how === 'sealed' ? 12 : 0 } });
+  const kind = (type: Draft['type']) => patch({ type, made: null, expiry: d.made && d.byHand ? afterReading(null).expiry! : date });
   return (
     <div className="screen">
       <Top title={d.byHand ? 'Set the date' : 'Is this the date?'} onBack={back} />
-      {d.batchId && stickers?.on && <Suggested d={{ ...d, expiry: d.frozenOn ? useBy : date }} stickers={stickers} />}
+      {d.batchId && stickers?.on && <Suggested d={{ ...d, expiry: d.made ? useBy : date }} stickers={stickers} />}
       <div className="scroll pad">
         {d.batchId && <p style={{ fontWeight: 600, fontSize: 19 }}>{d.name}</p>}
         {photo}
@@ -458,7 +463,7 @@ function Confirm({ d }: { d: Draft }) {
         <div aria-live="polite">
           <h1 className="big">{full(date)}</h1>
           <p className="mut" style={{ fontSize: 20, marginTop: 4 }}>
-            {d.frozenOn ? 'Frozen' : date < today() ? 'Expired' : 'Expires'} {relative(date)}
+            {d.made ? MADE[d.made.how] : date < today() ? 'Expired' : 'Expires'} {relative(date)}
           </p>
         </div>
         {editing ? (
@@ -472,21 +477,26 @@ function Confirm({ d }: { d: Draft }) {
         <div className="stack">
           <span style={{ fontWeight: 600 }}>What kind of date is it?</span>
           <div className="g2">
-            <Opt on={!d.frozenOn && d.type === 'best_before'} onClick={() => kind('best_before')}>
+            <Opt on={!d.made && d.type === 'best_before'} onClick={() => kind('best_before')}>
               Best before<small>About quality</small>
             </Opt>
-            <Opt on={!d.frozenOn && d.type === 'use_by'} onClick={() => kind('use_by')}>
+            <Opt on={!d.made && d.type === 'use_by'} onClick={() => kind('use_by')}>
               Use by<small>About safety</small>
             </Opt>
           </div>
-          <Opt on={!!d.frozenOn} onClick={() => d.frozenOn || patch({ frozenOn: date > today() ? today() : date })}>
-            Frozen on<small>For homemade things</small>
-          </Opt>
+          <div className="g2">
+            <Opt on={d.made?.how === 'frozen'} onClick={() => make('frozen')}>
+              Frozen on<small>For homemade things</small>
+            </Opt>
+            <Opt on={d.made?.how === 'sealed'} onClick={() => make('sealed')}>
+              Sealed on<small>For home canning</small>
+            </Opt>
+          </div>
         </div>
-        {d.frozenOn && (
+        {d.made && (
           <div className="stack">
             <span style={{ fontWeight: 600 }}>Use it within</span>
-            <PickMonths months={d.frozenFor} onPick={(frozenFor) => patch({ frozenFor })} />
+            <PickMonths sealed={d.made.how === 'sealed'} months={d.made.months} onPick={(months) => patch({ made: { ...d.made!, months } })} />
             {useBy && <p className="mut">By {full(useBy)}</p>}
           </div>
         )}
@@ -601,10 +611,10 @@ function Quantity({ d }: { d: Draft }) {
           <>
             <h2 style={{ fontSize: 26 }}>How much is left?</h2>
             <PickLeft left={d.open} onPick={(open) => patch({ open })} />
-            {d.frozenOn ? null : limiting || d.within ? (
+            {d.made?.how === 'frozen' ? null : limiting || d.within ? (
               <>
                 <h2 style={{ fontSize: 26, marginTop: 10 }}>Once open, use within</h2>
-                <PickDays days={d.within} dated={!!d.expiry} onPick={(within) => patch({ within })} />
+                <PickDays days={d.within} dated={!!d.expiry} sealed={!!d.made} onPick={(within) => patch({ within })} />
                 {!!d.within && (
                   <>
                     <h2 style={{ fontSize: 26, marginTop: 10 }}>When was it opened?</h2>
@@ -727,7 +737,7 @@ function Added({ d }: { d: Draft }) {
               {d.name || 'New item'}
               <br />
               <span className="mut" style={{ fontWeight: 500 }}>
-                {d.dateWaiting ? 'Date photo waiting to be read' : d.due ? `Use by ${full(d.due)}` : d.expiry ? `${d.type === 'use_by' ? 'Use by' : 'Best before'} ${full(d.expiry)}` : d.frozenOn ? `Frozen ${full(d.frozenOn)}` : 'No expiry date'}
+                {d.dateWaiting ? 'Date photo waiting to be read' : d.due ? `Use by ${full(d.due)}` : d.expiry ? `${d.type === 'use_by' ? 'Use by' : 'Best before'} ${full(d.expiry)}` : d.made ? `${MADE[d.made.how]} ${full(d.made.on)}` : 'No expiry date'}
               </span>
             </p>
           </div>

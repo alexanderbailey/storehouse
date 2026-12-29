@@ -48,7 +48,7 @@ When stickers are on:
 - An open pack has its own entry, showing roughly how much is left: nearly full, about half or a little left. "Open one" takes it from the sealed ones, and things can be added already open
 - Opening something asks how many days it keeps, and remembers that for the product. The open pack then goes by that or the printed date, whichever comes first
 - "Freeze" swaps the date for a rough one months away, and "Defrost" gives it a use by of a day or so. The printed date is always kept, and none of this changes its sticker
-- Used-up items move to a history, where they can be quickly added again
+- History shows everything used, thrown away or removed, adding up month by month as the stock goes down, with who and when. Anything there can be quickly added again
 - Expired items stay in the list, clearly marked, until someone removes them
 
 ## Expiry alerts

@@ -32,3 +32,12 @@ test('a used-up entry loses its date photo here once the server has dropped it',
   await absorb({ cursor: 3, products: [], batches: [server], settings: {}, rejected: [] }, await seqs());
   expect(await db.photos.toCollection().primaryKeys()).toEqual(['other']);
 });
+test('what was used is kept, and never twice', async () => {
+  await commit({ kind: 'product_add', product }, { kind: 'batch_add', batch }, { kind: 'batch_qty', target: 'b', delta: -1, reason: 'used' }, { kind: 'batch_qty', target: 'b', delta: -2, reason: 'moved' });
+  const [mine, ...rest] = await db.events.toArray();
+  expect([mine, rest.length]).toMatchObject([{ batch_id: 'b', delta: -1, reason: 'used' }, 0]);
+  const before = { ...mine!, id: 'old', at: 1 };
+  await absorb({ cursor: 3, products: [], batches: [], settings: {}, events: [mine!, before], rejected: [] }, await seqs());
+  expect(await db.events.count()).toBe(2);
+  expect((await db.kv.get('history'))!.value).toBe(3);
+});

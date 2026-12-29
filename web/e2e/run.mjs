@@ -417,7 +417,13 @@ try {
   await a.tap('Throw one away');
   await a.tap('All gone. Back to stock');
   await a.page.getByRole('link', { name: 'History' }).click();
-  await a.see('Thrown away');
+  await a.see('Threw away 1');
+  // Used by both of them, one while offline, and one undone. There are some left, but it's all here.
+  const used = a.page.locator('.used', { hasText: 'Heinz Baked beans' });
+  await used.getByText('Used 3 × 415 g').waitFor();
+  await used.locator('button[aria-expanded]').click();
+  assert.deepEqual((await used.locator('li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ')).sort(), ['Tue 22 Dec, Jo 2', 'Tue 22 Dec, Rowan 1']);
+  await a.shot('25a-history');
   await a.shot('25-history');
 
   step('edit an item');
@@ -756,8 +762,9 @@ try {
   await a.page.getByRole('button', { name: 'Move', exact: true }).waitFor();
   assert.equal(await qty(), before, 'back together');
   await a.page.goto(`${URL}/history`);
-  await a.page.getByRole('heading', { name: 'Used up' }).waitFor();
-  assert.equal(await a.page.getByText('Heinz Baked beans').count(), 0, 'moving is not using up');
+  await a.page.getByRole('heading', { name: 'History' }).waitFor();
+  await a.see('Used 3 × 415 g');
+  await a.shot('27u-history');
 
   step('connect another app by signing in and allowing it, then disconnect it');
   // What Claude or ChatGPT does: find out how to sign in, register, then send the person to allow it.

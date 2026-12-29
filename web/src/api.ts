@@ -62,7 +62,9 @@ async function run() {
   for (let more = true; more; ) {
     const batch = await db.outbox.orderBy('seq').limit(200).toArray();
     const cursor = (await db.kv.get('cursor'))?.value ?? 0;
-    const reply = await api<SyncReply>('POST', '/sync', { cursor, changes: batch.map((o) => o.change) });
+    // Kept apart from the cursor, so a phone that's been in use for a while still gets everything from before.
+    const history = (await db.kv.get('history'))?.value ?? -1;
+    const reply = await api<SyncReply>('POST', '/sync', { cursor, history, changes: batch.map((o) => o.change) });
     await absorb(reply, batch.map((o) => o.seq!));
     more = reply.rejected.length > 0 || (await db.outbox.count()) > 0;
   }

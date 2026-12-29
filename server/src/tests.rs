@@ -173,6 +173,30 @@ async fn a_bad_change_does_not_block_the_rest() {
 }
 
 #[tokio::test]
+async fn phones_get_the_history_from_before_they_kept_one() {
+    let app = app().await;
+    let (_, me) = sign_in(&app, "a@example.com", None).await;
+    let t = now();
+    let qty = |id: &str, delta: i64, reason: &str| change(id, t, json!({ "kind": "batch_qty", "target": "b1", "delta": delta, "reason": reason }));
+    let v = sync(&app, &me, 0, vec![
+        change("c1", t, json!({ "kind": "product_add", "product": { "id": "p1", "barcode": null, "name": "Beans", "size": "", "category": "Tins", "photo_id": null, "label_state": "set" } })),
+        change("c2", t, json!({ "kind": "batch_add", "batch": { "id": "b1", "product_id": "p1", "location": "Garage", "qty": 6, "expiry": null, "expiry_type": "best_before", "date_state": "none", "date_photo_id": null, "sticker": null } })),
+        qty("u1", -1, "used"),
+        qty("u2", -1, "moved"),
+    ]).await;
+    // An app that doesn't ask isn't sent any, so it can't miss them later.
+    assert_eq!(v["events"], json!([]));
+    // As they are after updating a server that already had some.
+    sqlx::query("UPDATE stock_events SET rev = 0").execute(&app.db).await.unwrap();
+    let ask = async |history: i64, changes: Vec<Value>| call(&app, "POST", "/sync", &me, json!({ "cursor": v["cursor"], "history": history, "changes": changes })).await.1;
+    let first = ask(-1, vec![]).await;
+    assert_eq!(first["events"].as_array().unwrap().len(), 1);
+    assert_eq!((&first["events"][0]["id"], &first["events"][0]["delta"], &first["events"][0]["reason"]), (&json!("u1"), &json!(-1), &json!("used")));
+    let next = ask(first["cursor"].as_i64().unwrap(), vec![qty("u3", 1, "undone")]).await;
+    assert_eq!(next["events"].as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap()).collect::<Vec<_>>(), ["u3"]);
+}
+
+#[tokio::test]
 async fn members_cannot_change_stickers() {
     let app = app().await;
     let (_, owner) = sign_in(&app, "a@example.com", None).await;

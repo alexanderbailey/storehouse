@@ -15,6 +15,9 @@ use crate::{App, auth::User, error::Result, now};
 pub struct Request {
     #[serde(default)]
     cursor: i64,
+    /// Where the phone's copy of the history is up to, from -1. Versions of the app from before it had one leave this out.
+    #[serde(default)]
+    history: Option<i64>,
     #[serde(default)]
     changes: Vec<Value>,
 }
@@ -68,6 +71,17 @@ impl Reason {
             Reason::Moved => "moved",
         }
     }
+}
+
+/// Something leaving the stock, or put back by an undo. The ID is that of the change that did it.
+#[derive(Serialize, FromRow)]
+struct Event {
+    id: String,
+    batch_id: String,
+    delta: i64,
+    reason: String,
+    at: i64,
+    by: String,
 }
 
 #[derive(Serialize, Deserialize, FromRow)]
@@ -169,11 +183,24 @@ pub async fn handler(State(app): State<App>, user: User, Json(req): Json<Request
     .await?;
     let settings: Vec<(String, String)> =
         sqlx::query_as("SELECT key, value FROM settings WHERE rev > ?").bind(req.cursor).fetch_all(&mut *tx).await?;
+    let events: Vec<Event> = match req.history {
+        None => vec![],
+        Some(from) => {
+            sqlx::query_as(
+                "SELECT e.id, e.batch_id, e.delta, e.reason, e.at, COALESCE(u.name, '') AS \"by\"
+                 FROM stock_events e LEFT JOIN users u ON u.id = e.user_id
+                 WHERE e.rev > ? AND e.reason IN ('used', 'thrown', 'removed', 'undone')",
+            )
+            .bind(from)
+            .fetch_all(&mut *tx)
+            .await?
+        }
+    };
     tx.commit().await?;
     app.work.notify_one();
     let settings: serde_json::Map<String, Value> =
         settings.into_iter().map(|(k, v)| (k, serde_json::from_str(&v).unwrap_or_default())).collect();
-    Ok(Json(json!({ "cursor": cursor, "products": products, "batches": batches, "settings": settings, "rejected": rejected })))
+    Ok(Json(json!({ "cursor": cursor, "products": products, "batches": batches, "settings": settings, "events": events, "rejected": rejected })))
 }
 
 type Applied = std::result::Result<(), String>;
@@ -299,13 +326,14 @@ async fn adjust(c: &mut SqliteConnection, user: &User, event: &str, batch: &str,
     if done.rows_affected() == 0 {
         return Ok(Err("unknown entry".into()));
     }
-    sqlx::query("INSERT INTO stock_events VALUES (?, ?, ?, ?, ?, ?)")
+    sqlx::query("INSERT INTO stock_events (id, batch_id, delta, reason, user_id, at, rev) VALUES (?, ?, ?, ?, ?, ?, ?)")
         .bind(event)
         .bind(batch)
         .bind(delta)
         .bind(reason.name())
         .bind(&user.id)
         .bind(at)
+        .bind(rev)
         .execute(c)
         .await?;
     Ok(Ok(()))

@@ -45,6 +45,9 @@ export type Batch = {
   last_at: number;
 };
 export type Reason = 'added' | 'used' | 'thrown' | 'removed' | 'corrected' | 'undone' | 'moved';
+/** Something leaving the stock, or put back by an undo. It has the same ID as the change that did it. */
+export type StockEvent = { id: string; batch_id: string; delta: number; reason: Reason; at: number; by: string };
+const KEPT: Reason[] = ['used', 'thrown', 'removed', 'undone'];
 export type NewBatch = Omit<Batch, 'date_reading' | 'created_at' | 'last_reason' | 'last_by' | 'last_at'>;
 
 export type What =
@@ -72,9 +75,11 @@ class Store extends Dexie {
   outbox!: Table<{ seq?: number; change: Change }, number>;
   photos!: Table<Photo, string>;
   kv!: Table<Row, string>;
+  events!: Table<StockEvent, string>;
   constructor() {
     super('storehouse');
     this.version(1).stores({ products: 'id, barcode', batches: 'id, product_id', settings: 'key', outbox: '++seq', photos: 'id, sent', kv: 'key' });
+    this.version(2).stores({ events: 'id, batch_id' });
   }
 }
 export const db = new Store();
@@ -96,6 +101,7 @@ async function applyLocal(c: Change) {
     case 'batch_edit':
       return db.batches.update(c.target, c.fields);
     case 'batch_qty':
+      if (KEPT.includes(c.reason)) await db.events.put({ id: c.id, batch_id: c.target, delta: c.delta, reason: c.reason, at: c.at, by });
       return db.batches.where('id').equals(c.target).modify((b) => {
         b.qty = Math.max(0, b.qty + c.delta);
         b.last_reason = c.reason;
@@ -112,7 +118,7 @@ export const onChange = (f: () => void) => changed.addEventListener('change', f)
 
 /** Applies changes on this phone straight away and queues them for the server. */
 export async function commit(...all: What[]) {
-  await db.transaction('rw', db.products, db.batches, db.settings, db.outbox, db.kv, async () => {
+  await db.transaction('rw', [db.products, db.batches, db.settings, db.outbox, db.kv, db.events], async () => {
     for (const what of all) {
       const change = { ...what, id: uuid(), at: Date.now() } as Change;
       await applyLocal(change);
@@ -122,20 +128,20 @@ export async function commit(...all: What[]) {
   changed.dispatchEvent(new Event('change'));
 }
 
-export type SyncReply = { cursor: number; products: Product[]; batches: Batch[]; settings: Record<string, unknown>; rejected: { id: string; error: string }[] };
+export type SyncReply = { cursor: number; products: Product[]; batches: Batch[]; settings: Record<string, unknown>; events?: StockEvent[]; rejected: { id: string; error: string }[] };
 
 const targetOf = (c: Change) =>
   c.kind === 'product_add' ? c.product.id : c.kind === 'batch_add' ? c.batch.id : c.kind === 'setting' ? c.key : c.target;
 
 /** Takes in the server's rows, then puts back any changes it hasn't seen yet. */
 export async function absorb(reply: SyncReply, sent: number[]) {
-  await db.transaction('rw', [db.products, db.batches, db.settings, db.outbox, db.photos, db.kv], async () => {
+  await db.transaction('rw', [db.products, db.batches, db.settings, db.outbox, db.photos, db.kv, db.events], async () => {
     await db.outbox.bulkDelete(sent);
     if (reply.rejected.length) {
       // The server disagreed with something we'd already shown, so start from its copy.
       console.warn('Changes the server refused', reply.rejected);
-      await Promise.all([db.products.clear(), db.batches.clear(), db.settings.clear()]);
-      await db.kv.put({ key: 'cursor', value: 0 });
+      await Promise.all([db.products.clear(), db.batches.clear(), db.settings.clear(), db.events.clear()]);
+      await db.kv.bulkPut([{ key: 'cursor', value: 0 }, { key: 'history', value: -1 }]);
       return;
     }
     await db.products.bulkPut(reply.products);
@@ -145,6 +151,10 @@ export async function absorb(reply: SyncReply, sent: number[]) {
     if (dropped.length) await db.photos.where('id').anyOf(dropped).and((p) => p.sent === 1).delete();
     await db.batches.bulkPut(reply.batches);
     await db.settings.bulkPut(Object.entries(reply.settings).map(([key, value]) => ({ key, value })));
+    if (reply.events) {
+      await db.events.bulkPut(reply.events);
+      await db.kv.put({ key: 'history', value: reply.cursor });
+    }
     await db.kv.put({ key: 'cursor', value: reply.cursor });
     const fresh = new Set([...reply.products, ...reply.batches].map((r) => r.id).concat(Object.keys(reply.settings)));
     for (const { change } of await db.outbox.toArray()) if (fresh.has(targetOf(change))) await applyLocal(change);

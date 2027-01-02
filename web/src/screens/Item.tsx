@@ -4,7 +4,7 @@ import { CATEGORIES } from '../add/Add';
 import { keepPhoto, suggest } from '../add/draft';
 import { fromFile, PhotoFile } from '../camera';
 import { daysUntil, full, relative, today } from '../dates';
-import { commit, sameSticker, stickerOf, uuid, type What } from '../db';
+import { commit, sameSticker, stickerOf, uuid, type Left, type What } from '../db';
 import { afterOpening, change, dateKnown, isFreezer, labelDate, printedOf } from '../keep';
 import { HowMany, Icon, LEFT, nameOf, Opt, Photo, PickLeft, PickPlace, placesOf, sameText, Top, useItem, useItems, useStickers, type Item as Entry } from '../ui';
 import { canFreeze, canThaw } from './Freeze';
@@ -41,10 +41,10 @@ export function Item() {
     const said = item.open ? (reason === 'thrown' ? 'Threw it away.' : 'All used up.') : `${reason === 'thrown' ? 'Threw one away.' : 'Used one.'} ${item.qty - 1} left.`;
     setUndo({ said, back: [{ kind: 'batch_qty', target: item.id, delta: n, reason: 'undone' }] });
   };
-  const openOne = async (days: number | null) => {
+  const openOne = async (days: number | null, left: Left) => {
     setAsking(false);
     const limit = days === null ? null : afterOpening(item, today(), days);
-    const { todo, back } = change(item, 1, { open: 'most', opened_on: today(), ...limit }, uuid());
+    const { todo, back } = change(item, 1, { open: left, opened_on: today(), ...limit }, uuid());
     await commit(...todo, ...remember(days));
     const by = days && limit?.expiry ? ` ${limit.expiry_type === 'use_by' ? 'Use by' : 'Best before'} ${full(limit.expiry)}.` : '';
     setUndo({ said: item.qty === 1 ? `Opened.${by}` : `Opened one.${by} It has its own line in your stock. ${item.qty - 1} still sealed.`, back });
@@ -166,7 +166,7 @@ export function Item() {
       )}
       <div className="foot">
         {canOpen && (
-          <button type="button" className="b b2" onClick={() => (!limited || p.use_within === 0 ? void openOne(null) : setAsking(true))}>
+          <button type="button" className="b b2" onClick={() => setAsking(true)}>
             {item.qty === 1 ? 'Open it' : 'Open one'}
           </button>
         )}
@@ -182,12 +182,14 @@ export function Item() {
       </div>
       {asking && (
         <Within
+          title={item.open ? 'Once it’s open, use within' : item.qty === 1 ? 'Open it' : 'Open one'}
+          limited={limited}
           days={p.use_within ?? null}
           sealed={!!item.sealed_on}
           dated={!!(printed ?? item).expiry}
           opened={item.open ? (item.opened_on ?? today()) : undefined}
           due={(days, on) => afterOpening(item, on, days).expiry}
-          onSave={(days, on) => void (item.open ? setWithin(days, on) : openOne(days))}
+          onSave={(days, on, left) => void (item.open ? days !== null && setWithin(days, on) : openOne(days, left))}
           onClose={() => setAsking(false)}
         />
       )}
@@ -357,22 +359,6 @@ function Form({ item }: { item: Entry }) {
             {e.open && <PickLeft left={e.open} onPick={(open) => set({ open })} />}
           </>
         )}
-        <label className="fld">
-          Expiry date
-          <input type="date" min="2000-01-01" max="2099-12-31" value={e.expiry} onChange={(x) => set({ expiry: x.target.value })} />
-        </label>
-        {(item.frozen_on || isFreezer(e.location)) && (
-          <label className="fld">
-            Frozen on
-            <input type="date" min="2000-01-01" max={today()} value={e.frozen} onChange={(x) => set({ frozen: x.target.value })} />
-          </label>
-        )}
-        {(item.sealed_on || !p.barcode) && (
-          <label className="fld">
-            Sealed on, if you canned it at home
-            <input type="date" min="2000-01-01" max={today()} value={e.sealed} onChange={(x) => set({ sealed: x.target.value })} />
-          </label>
-        )}
         <div className="g2">
           <Opt on={e.type === 'best_before'} onClick={() => set({ type: 'best_before' })}>
             Best before
@@ -381,6 +367,22 @@ function Form({ item }: { item: Entry }) {
             Use by
           </Opt>
         </div>
+        <label className="fld">
+          {e.type === 'use_by' ? 'Use by date' : 'Best before date'}
+          <input type="date" min="2000-01-01" max="2099-12-31" value={e.expiry} onChange={(x) => set({ expiry: x.target.value })} />
+        </label>
+        {(item.frozen_on || isFreezer(e.location)) && (
+          <label className="fld">
+            Frozen on (the day it went in the freezer)
+            <input type="date" min="2000-01-01" max={today()} value={e.frozen} onChange={(x) => set({ frozen: x.target.value })} />
+          </label>
+        )}
+        {(item.sealed_on || !p.barcode) && (
+          <label className="fld">
+            Sealed on (the day you canned it, if you did)
+            <input type="date" min="2000-01-01" max={today()} value={e.sealed} onChange={(x) => set({ sealed: x.target.value })} />
+          </label>
+        )}
         <div className="fld" role="group" aria-label="Category">
           Category
           <div className="g3">

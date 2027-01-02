@@ -288,7 +288,7 @@ try {
   await a.page.getByText('Blue sticker', { exact: true }).waitFor();
   await a.shot('16e-item');
   await a.tap('Edit');
-  await a.page.getByLabel('Expiry date').fill('2028-02-01');
+  await a.page.getByLabel('Best before date').fill('2028-02-01');
   await a.tap('Save changes');
   await a.see('1 February 2028');
   await a.page.getByText('Blue sticker', { exact: true }).waitFor();
@@ -432,7 +432,7 @@ try {
   await a.shot('26-details');
   await a.tap('Edit');
   await a.page.getByLabel('Quantity').fill('3');
-  await a.page.getByLabel('Expiry date').fill('2028-07-15');
+  await a.page.getByLabel('Best before date').fill('2028-07-15');
   // Typed in with no photo, so add one now.
   await a.pickPhoto('Add photo');
   await a.seePhoto('Product photo');
@@ -471,6 +471,10 @@ try {
   assert.equal(await a.page.locator('button.row').count(), total);
   await lines('Clear honey').click();
   await a.tap('Open one');
+  const sheet = a.page.getByRole('dialog', { name: 'Open one' });
+  await sheet.getByRole('button', { name: 'Keep the printed date', pressed: true }).waitFor();
+  await sheet.getByRole('button', { name: 'Nearly full', pressed: true }).waitFor();
+  await a.tap('Open it', true);
   await a.see('2 still sealed');
   await a.page.goto(URL);
   await lines('Open, nearly full').click();
@@ -669,7 +673,7 @@ try {
   await a.tap('Looks right');
   await a.tap('Set by hand');
   await a.tap('Sealed on');
-  await a.page.getByLabel('Or pick a date').fill('2034-05-20');
+  await a.page.getByLabel('Or set the best before date yourself').fill('2034-05-20');
   await a.tap('Date is right');
   await a.tap(/^Pantry shelf 1/);
   await a.see('This date is past your last colour');
@@ -689,7 +693,7 @@ try {
     await a.see('Sealed today');
     await a.page.getByLabel('Or pick from the calendar').fill(on);
     if (n === 4) {
-      const by = a.page.getByLabel('Or pick a date');
+      const by = a.page.getByLabel('Or set the best before date yourself');
       assert.equal(await by.inputValue(), '2027-10-03');
       await a.tap('10 years');
       assert.equal(await by.inputValue(), '2036-10-03');
@@ -719,11 +723,13 @@ try {
   assert.equal(await a.page.getByRole('button', { name: /^Freeze/ }).count(), 0, 'jars stay out of the freezer');
   await a.tap('Open one');
   await a.see('Keep it in the fridge once it’s open.');
+  await a.tap('A little left');
+  await a.shot('27s-open-one');
   await a.tap('3 days', true);
   await a.tap('Open it', true);
   await a.see('Use by 25 December 2026');
   await a.page.goto(URL);
-  await lines('Open, nearly full').filter({ hasText: 'Beef stew' }).click();
+  await lines('Open, a little left').filter({ hasText: 'Beef stew' }).click();
   await a.see('Best before 3 October 2027 until opened');
   await a.shot('27t-sealed-open');
   await a.tap('Edit');
@@ -736,6 +742,61 @@ try {
     await a.tap('Remove from stock');
     await a.page.waitForURL(`${URL}/`);
   }
+
+  step('a jar with no date can be given a best before later, by typing it');
+  // Month first, as the browser here has it. Typed a key at a time, as people do.
+  const type = async (label, keys) => {
+    const box = a.page.getByLabel(label);
+    await box.click({ position: { x: 20, y: 30 } });
+    await a.page.keyboard.type(keys, { delay: 20 });
+    return box;
+  };
+  const jar = async () => {
+    await a.page.goto(`${URL}/add/scan`);
+    await a.tap('Type it in');
+    await a.page.getByLabel('Name').fill('Pickled onions');
+    await a.tap('Looks right');
+    await a.tap('Set by hand');
+    await a.tap('Sealed on');
+  };
+  await jar();
+  await a.tap('No date', true);
+  const own = await type('Or set the best before date yourself', '05012029');
+  assert.equal(await own.inputValue(), '2029-05-01');
+  const sealedOn = await type('Or pick from the calendar', '12312025');
+  assert.equal(await sealedOn.inputValue(), '2025-12-31', 'not held back to today halfway through');
+  await a.see('31 December 2025');
+  await type('Or pick from the calendar', '12312027');
+  await a.page.keyboard.press('Tab');
+  await a.page.keyboard.press('Tab');
+  await a.page.getByLabel('Or set the best before date yourself').focus();
+  assert.equal(await sealedOn.inputValue(), '2026-12-22', 'nothing is sealed in the future');
+  await jar();
+  await a.tap('No date', true);
+  await a.tap('Date is right');
+  await a.tap(/^Save 1 to/);
+  await a.see('Sealed 22 December 2026');
+  await a.tap('Done');
+  await lines('Pickled onions').click();
+  await a.tap('Edit');
+  await a.tap('Use by', true);
+  await a.page.getByLabel('Use by date').waitFor();
+  await a.tap('Best before', true);
+  await type('Best before date', '05012029');
+  await a.shot('27v-edit-date');
+  await a.tap('Save changes');
+  await a.see('1 May 2029');
+  await a.see('Sealed 22 December 2026');
+  await a.page.reload();
+  await a.see('1 May 2029');
+  await a.tap('Open it');
+  const last = a.page.getByRole('dialog', { name: 'Open it' });
+  await last.getByRole('button', { name: 'About half' }).click();
+  await last.getByRole('button', { name: '7 days' }).click();
+  await last.getByRole('button', { name: 'Open it' }).click();
+  await a.page.locator('b.cond[aria-live="polite"]', { hasText: 'About half' }).waitFor();
+  await a.tap('All gone');
+  await a.tap('All gone. Back to stock');
 
   step('move some of something to another place, then put it back');
   await a.page.goto(URL);

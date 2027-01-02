@@ -6,7 +6,7 @@ import { readFrom, watch } from '../barcode';
 import { Corners, fromFile, PhotoFile, snap, Torch, useCamera, View } from '../camera';
 import { addDays, addMonths, full, locale, period, relative, toDate, today } from '../dates';
 import { db, sameSticker, type Reading, type StickerSetting } from '../db';
-import { Icon, Opt, Photo, PickLeft, Top, useItems, useMe, useStickers, type Item } from '../ui';
+import { DateInput, Icon, Opt, Photo, PickLeft, Top, useItems, useMe, useStickers, type Item } from '../ui';
 import { noteFor, StickerBar } from '../screens/Sticker';
 import { PickDays, PickMonths, PickOpened } from '../screens/Within';
 import { addedCount, afterReading, chooseFor, draftFromBatch, fromProduct, getDraft, keepPhoto, knownProduct, patch, resetCount, save, start, stickerFor, useDraft, type Draft, type Made } from './draft';
@@ -457,7 +457,7 @@ function Confirm({ d }: { d: Draft }) {
     if (d.made!.how === 'sealed') sealedFor = months;
     patch({ made: { ...d.made!, months, by: null } });
   };
-  const pickBy = (by: string) => (!by || by >= '2000') && patch({ made: { ...d.made!, by: by || null, ...(!by && { months: 0 }) } });
+  const pickBy = (by: string) => patch({ made: { ...d.made!, by: by || null, ...(!by && { months: 0 }) } });
   const kind = (type: Draft['type']) => patch({ type, made: null, expiry: d.made && d.byHand ? afterReading(null).expiry! : date });
   return (
     <div className="screen">
@@ -474,7 +474,7 @@ function Confirm({ d }: { d: Draft }) {
           </p>
         </div>
         {editing ? (
-          <DateEditor date={date} onChange={set} />
+          <DateEditor date={date} max={d.made ? today() : undefined} onChange={set} />
         ) : (
           <button type="button" className="b b3" onClick={() => setEditing(true)}>
             <Icon name="pencil" />
@@ -505,8 +505,8 @@ function Confirm({ d }: { d: Draft }) {
             <span style={{ fontWeight: 600 }}>Use it within</span>
             <PickMonths sealed={d.made.how === 'sealed'} months={d.made.by ? null : d.made.months} onPick={within} />
             <label className="fld">
-              Or pick a date
-              <input type="date" value={useBy ?? ''} min={d.made.on} max="2099-12-31" onChange={(e) => pickBy(e.target.value)} />
+              Or set the best before date yourself
+              <DateInput value={useBy ?? ''} min={d.made.on} optional onChange={pickBy} />
             </label>
           </div>
         )}
@@ -534,7 +534,7 @@ async function next(go: ReturnType<typeof useNavigate>, stickers: Parameters<typ
   go('/add/added', { replace: true });
 }
 
-export function DateEditor({ date, onChange }: { date: string; onChange: (d: string) => void }) {
+export function DateEditor({ date, max, onChange }: { date: string; max?: string; onChange: (d: string) => void }) {
   const parts = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', year: 'numeric' }).formatToParts(toDate(date));
   const move = { day: (n: number) => addDays(date, n), month: (n: number) => addMonths(date, n), year: (n: number) => addMonths(date, 12 * n) };
   return (
@@ -558,7 +558,7 @@ export function DateEditor({ date, onChange }: { date: string; onChange: (d: str
       </div>
       <label className="fld">
         Or pick from the calendar
-        <input type="date" value={date} min="2000-01-01" max="2099-12-31" onChange={(e) => e.target.value >= '2000' && onChange(e.target.value)} />
+        <DateInput value={date} max={max} onChange={onChange} />
       </label>
     </div>
   );

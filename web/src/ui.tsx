@@ -263,3 +263,28 @@ export const Sheet = ({ title, onClose, children }: { title: string; onClose: ()
     </div>
   </div>
 );
+
+/**
+ * A date box that can be typed in. Half-typed years are real dates to the browser (year 2, then 20), so they
+ * stay in the box until they make sense, instead of being put back or acted on. Dates out of range move to the
+ * nearest one allowed on leaving the box.
+ */
+export function DateInput({ value, min = '2000-01-01', max = '2099-12-31', optional, onChange }: { value: string; min?: string; max?: string; optional?: boolean; onChange: (d: string) => void }) {
+  const [text, setText] = useState(value);
+  const [was, setWas] = useState(value);
+  if (value !== was) {
+    setWas(value);
+    setText(value);
+  }
+  const type = (d: string) => {
+    setText(d);
+    if (d ? d >= min && d <= max : optional) onChange(d);
+  };
+  const leave = () => {
+    if (text === value) return;
+    const near = text < '2000' ? value : text < min ? min : text > max ? max : text;
+    setText(near);
+    if (near !== value) onChange(near);
+  };
+  return <input type="date" value={text} min={min} max={max} onChange={(e) => type(e.target.value)} onBlur={leave} />;
+}

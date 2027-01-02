@@ -4,7 +4,7 @@ import { addMonths, period, today } from '../dates';
 import { uuid, type StickerSetting } from '../db';
 import { asShown, stickerProblem, stickerSchedule, stickerWindows, trimEnd, withoutColour, type Colour, type StickerConfig } from '../rules';
 import { setStickers } from './Settings';
-import { Icon, Top, useMe, useStickers } from '../ui';
+import { DateInput, Icon, Top, useMe, useStickers } from '../ui';
 
 const PALETTE: [string, string][] = [
   ['Red', '#c4231c'], ['Orange', '#f2820f'], ['Yellow', '#f9d71c'], ['Green', '#1b7f41'], ['Blue', '#1f5fbf'],
@@ -148,7 +148,7 @@ function Editor({ id: asked, setting }: { id: string; setting: StickerSetting })
         </div>
         <label className="fld">
           Starts on
-          <input type="date" value={shown?.start ?? ''} min="2000-01-01" max="2099-12-31" onChange={(e) => e.target.value >= '2000' && setConfig({ ...config, start: addMonths(e.target.value, -before) })} />
+          <DateInput value={shown?.start ?? ''} onChange={(d) => setConfig({ ...config, start: addMonths(d, -before) })} />
         </label>
         <p className="mut" style={{ fontSize: 17 }}>
           Changing how long it covers, or when it starts, moves other colours too.
